@@ -3,6 +3,9 @@ package com.garickbox.jecwebgo.ui.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,6 +28,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 
 @Composable
 internal fun PlayerSheet(
@@ -100,4 +105,26 @@ internal fun formatTime(ms: Long): String {
     val m = (totalSec % 3600) / 60
     val s = totalSec % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+internal fun vibrateShort(ctx: Context) {
+    try {
+        val v = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            v.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
+        } else {
+            @Suppress("DEPRECATION") v.vibrate(30)
+        }
+    } catch (_: Exception) {}
+}
+
+internal fun applyVlcAspectRatio(mediaPlayer: MediaPlayer, vlcView: VLCVideoLayout, aspect: String?) {
+    try {
+        if (vlcView.width > 0 && vlcView.height > 0) {
+            mediaPlayer.vlcVout.setWindowSize(vlcView.width, vlcView.height)
+        }
+        mediaPlayer.aspectRatio = aspect
+    } catch (e: Exception) {
+        android.util.Log.e("JecWeb", "aspect fail: ${e.message}")
+    }
 }

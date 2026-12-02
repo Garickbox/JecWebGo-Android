@@ -56,12 +56,12 @@ class TorrServerService : Service() {
         }
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
     /** Retry POST /settings до 15 сек — пока TorrServer не поднимется */
     private suspend fun applySettings() {
-        val cacheDir = filesDir.absolutePath + "/torrents_cache"
-        val cachePath = "${filesDir.parentFile?.absolutePath}/files/torrents_cache"
-        // dataDir user path: /data/user/0/com.garickbox.jecwebgo/files/torrents_cache
-        val realPath = "/data/user/0/package/files/torrents_cache".replace("package", packageName)
+        val cacheFolder = java.io.File(filesDir, "torrents_cache").apply { mkdirs() }
+        val realPath = cacheFolder.absolutePath
 
         val body = JSONObject().apply {
             put("action", "set")

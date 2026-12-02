@@ -633,7 +633,8 @@ class MainActivity : ComponentActivity() {
                 title = fileName,
                 hash = "",
                 currentIndex = 1,
-                fileName = fileName
+                fileName = fileName,
+                localKey = data.toString()
             )
             return
         }

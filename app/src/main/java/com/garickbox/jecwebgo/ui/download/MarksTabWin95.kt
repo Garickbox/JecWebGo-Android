@@ -41,12 +41,23 @@ fun MarksTabWin95(
     var downloadMagnet by remember { mutableStateOf<String?>(null) }
     var downloadTitle by remember { mutableStateOf("") }
 
-    suspend fun reload() {
-        loading = true
+    suspend fun reload(showLoader: Boolean = true) {
+        if (showLoader) loading = true
         items = BookmarkStore.list(ctx)
         loading = false
     }
     LaunchedEffect(Unit) { reload() }
+
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+            if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                scope.launch { reload(showLoader = false) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     downloadMagnet?.let { m ->
         DownloadFromMagnetFlow(m, downloadTitle, onDismiss = { downloadMagnet = null })
@@ -111,13 +122,17 @@ fun MarksTabWin95(
                             }
                         },
                         onDownload = {
-                            downloadMagnet = b.magnet
-                            downloadTitle = b.title
+                            if (b.magnet.isBlank()) {
+                                ctx.toast("Нет magnet-ссылки")
+                            } else {
+                                downloadMagnet = b.magnet
+                                downloadTitle = b.title
+                            }
                         },
                         onRemove = {
                             scope.launch {
                                 BookmarkStore.removeAt(ctx, idx)
-                                reload()
+                                reload(showLoader = false)
                             }
                         },
                         onLongPress = { pos -> onLongPress(pos, b) }

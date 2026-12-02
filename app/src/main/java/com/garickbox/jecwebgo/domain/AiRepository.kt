@@ -108,7 +108,7 @@ object AiRepository {
                 "recommend" -> if (action.movies.isEmpty()) AiAction("chips", chips = randomGenres(6)) else action
                 "chips" -> action.copy(chips = if (action.chips.isEmpty()) randomGenres(6) else action.chips)
                 "search" -> if (action.search_query.isBlank()) AiAction("chips", chips = randomGenres(6)) else action
-                "ask", "describe" -> action
+                "tmdb_discover", "ask", "describe" -> action
                 else -> AiAction("chips", chips = randomGenres(6))
             }
         } catch (e: Exception) {

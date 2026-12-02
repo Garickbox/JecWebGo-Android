@@ -3,6 +3,8 @@ package com.garickbox.jecwebgo.data.store
 import android.content.Context
 import com.garickbox.jecwebgo.domain.model.SearchItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -14,40 +16,66 @@ data class Bookmark(val title: String, val magnet: String, val added: Long = 0L)
 
 object BookmarkStore {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+    private val mutex = Mutex()
     private fun file(ctx: Context) = File(ctx.filesDir, "bookmarks.json")
+    private fun tmpFile(ctx: Context) = File(ctx.filesDir, "bookmarks.json.tmp")
+
+    private fun readUnsafe(ctx: Context): List<Bookmark> = try {
+        val f = file(ctx)
+        if (!f.exists()) emptyList()
+        else {
+            val txt = f.readText()
+            if (txt.isBlank()) emptyList() else json.decodeFromString<List<Bookmark>>(txt)
+        }
+    } catch (_: Exception) { emptyList() }
+
+    private fun writeAtomicUnsafe(ctx: Context, items: List<Bookmark>) {
+        val encoded = json.encodeToString<List<Bookmark>>(items)
+        val tmp = tmpFile(ctx)
+        tmp.writeText(encoded)
+        if (!tmp.renameTo(file(ctx))) {
+            file(ctx).writeText(encoded)
+            tmp.delete()
+        }
+    }
 
     suspend fun list(ctx: Context): List<Bookmark> = withContext(Dispatchers.IO) {
-        try {
-            val f = file(ctx)
-            if (!f.exists()) emptyList() else json.decodeFromString<List<Bookmark>>(f.readText())
-        } catch (e: Exception) { emptyList() }
+        mutex.withLock { readUnsafe(ctx) }
     }
 
     suspend fun addRaw(ctx: Context, title: String, magnet: String) = withContext(Dispatchers.IO) {
-        val cur = list(ctx).filter { it.magnet != magnet }.toMutableList()
-        cur.add(Bookmark(title, magnet, System.currentTimeMillis() / 1000))
-        file(ctx).writeText(json.encodeToString<List<Bookmark>>(cur))
-        Unit
+        mutex.withLock {
+            val cur = readUnsafe(ctx).filter { it.magnet != magnet }.toMutableList()
+            cur.add(Bookmark(title, magnet, System.currentTimeMillis() / 1000))
+            writeAtomicUnsafe(ctx, cur)
+            Unit
+        }
     }
 
     suspend fun add(ctx: Context, item: SearchItem) = withContext(Dispatchers.IO) {
-        val cur = list(ctx).filter { it.magnet != item.magnet }.toMutableList()
-        cur.add(Bookmark(item.title, item.magnet, System.currentTimeMillis() / 1000))
-        file(ctx).writeText(json.encodeToString<List<Bookmark>>(cur))
-        Unit
+        mutex.withLock {
+            val cur = readUnsafe(ctx).filter { it.magnet != item.magnet }.toMutableList()
+            cur.add(Bookmark(item.title, item.magnet, System.currentTimeMillis() / 1000))
+            writeAtomicUnsafe(ctx, cur)
+            Unit
+        }
     }
 
     suspend fun clear(ctx: Context) = withContext(Dispatchers.IO) {
-        try { file(ctx).writeText("[]") } catch (_: Exception) {}
-        Unit
+        mutex.withLock {
+            try { writeAtomicUnsafe(ctx, emptyList()) } catch (_: Exception) {}
+            Unit
+        }
     }
 
     suspend fun removeAt(ctx: Context, index: Int) = withContext(Dispatchers.IO) {
-        val cur = list(ctx).toMutableList()
-        if (index in cur.indices) {
-            cur.removeAt(index)
-            file(ctx).writeText(json.encodeToString<List<Bookmark>>(cur))
+        mutex.withLock {
+            val cur = readUnsafe(ctx).toMutableList()
+            if (index in cur.indices) {
+                cur.removeAt(index)
+                writeAtomicUnsafe(ctx, cur)
+            }
+            Unit
         }
-        Unit
     }
 }

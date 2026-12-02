@@ -1,6 +1,7 @@
 package com.garickbox.jecwebgo.data.download
 
 import android.content.Context
+import android.os.Build
 import com.garickbox.jecwebgo.data.store.DownloadHistoryStore
 import com.garickbox.jecwebgo.data.store.DownloadStateStore
 import com.garickbox.jecwebgo.data.store.PersistedDownload
@@ -25,52 +26,63 @@ object DownloadRepository {
     @Volatile var paused: Boolean = false
     @Volatile var cancelled: Boolean = false
 
-    private var appCtx: Context? = null
+    @Volatile private var appCtx: Context? = null
+    @Volatile private var initialized = false
 
     fun init(ctx: Context) {
-        appCtx = ctx.applicationContext
-        _history.value = DownloadHistoryStore.load(ctx)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            try {
-                rescanHistoryInternal(ctx)
-            } catch (e: Exception) {
-                android.util.Log.e("JecWeb", "init rescan fail: ${e.message}")
-            }
-        }
-        val persisted = DownloadStateStore.load(ctx)
-        if (persisted.isNotEmpty()) {
-            android.util.Log.d("JecWeb", "restoring ${persisted.size} interrupted downloads")
-            _queue.value = persisted.map { p ->
-                var uri = p.uri.takeIf { it.isNotBlank() }
-                // Восстановление через MediaStore, если uri потерян или файл не доступен
-                if (uri != null && !MediaStoreWriter.exists(ctx, android.net.Uri.parse(uri))) {
-                    android.util.Log.w("JecWeb", "uri не доступен, ищем по имени: ${p.request.fileName}")
-                    uri = null
-                }
-                if (uri == null) {
-                    val parentRel = p.request.relPath.substringBeforeLast("/", "")
-                    val found = MediaStoreWriter.findByName(ctx, p.request.fileName, parentRel)
-                    if (found != null) {
-                        val size = MediaStoreWriter.getFileSize(ctx, found)
-                        android.util.Log.d("JecWeb", "recovered file: ${p.request.fileName} size=$size")
-                        uri = found.toString()
+        if (initialized) return
+        val appContext = ctx.applicationContext
+        synchronized(this) {
+            if (initialized) return
+            initialized = true
+            appCtx = appContext
+            _history.value = DownloadHistoryStore.load(appContext)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    try {
+                        rescanHistoryInternal(appContext)
+                    } catch (e: Exception) {
+                        android.util.Log.e("JecWeb", "init rescan fail: ${e.message}")
                     }
                 }
-                DownloadItem(
-                    id = p.id,
-                    request = p.request,
-                    totalBytes = p.request.totalBytes,
-                    downloadedBytes = p.downloadedBytes,
-                    status = DownloadItem.Status.QUEUED,
-                    existingUri = uri,
-                    error = p.error
-                )
             }
-            DownloadService.start(ctx)
+            val persisted = DownloadStateStore.load(appContext)
+            if (persisted.isNotEmpty()) {
+                android.util.Log.d("JecWeb", "restoring ${persisted.size} interrupted downloads")
+                _queue.value = persisted.map { p ->
+                    var uri = p.uri.takeIf { it.isNotBlank() }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        // Восстановление через MediaStore, если uri потерян или файл не доступен
+                        if (uri != null && !MediaStoreWriter.exists(appContext, android.net.Uri.parse(uri))) {
+                            android.util.Log.w("JecWeb", "uri не доступен, ищем по имени: ${p.request.fileName}")
+                            uri = null
+                        }
+                        if (uri == null) {
+                            val parentRel = p.request.relPath.substringBeforeLast("/", "")
+                            val found = MediaStoreWriter.findByName(appContext, p.request.fileName, parentRel)
+                            if (found != null) {
+                                val size = MediaStoreWriter.getFileSize(appContext, found)
+                                android.util.Log.d("JecWeb", "recovered file: ${p.request.fileName} size=$size")
+                                uri = found.toString()
+                            }
+                        }
+                    }
+                    DownloadItem(
+                        id = p.id,
+                        request = p.request,
+                        totalBytes = p.request.totalBytes,
+                        downloadedBytes = p.downloadedBytes,
+                        status = DownloadItem.Status.QUEUED,
+                        existingUri = uri,
+                        error = p.error
+                    )
+                }
+                DownloadService.start(appContext)
+            }
         }
     }
 
-    private var _lastPersistMs = 0L
+    @Volatile private var _lastPersistMs = 0L
     private fun persist(force: Boolean = true) {
         val ctx = appCtx ?: return
         val now = System.currentTimeMillis()
@@ -151,15 +163,15 @@ object DownloadRepository {
     }
 
     fun pauseGroup(groupKey: String) {
-        _queue.value = _queue.value.map {
-            if (groupKeyOf(it) == groupKey) it.copy(status = DownloadItem.Status.PAUSED) else it
+        _queue.update { q ->
+            q.map { if (groupKeyOf(it) == groupKey) it.copy(status = DownloadItem.Status.PAUSED) else it }
         }
         persist()
     }
 
     fun resumeGroup(groupKey: String) {
-        _queue.value = _queue.value.map {
-            if (groupKeyOf(it) == groupKey) it.copy(status = DownloadItem.Status.QUEUED) else it
+        _queue.update { q ->
+            q.map { if (groupKeyOf(it) == groupKey) it.copy(status = DownloadItem.Status.QUEUED) else it }
         }
         persist()
     }
@@ -229,8 +241,12 @@ object DownloadRepository {
             magnet = item.request.magnet,
             relativePath = item.request.relPath.substringBeforeLast("/", "")
         )
-        _history.update { listOf(newItem) + it }
-        val snapshot = _history.value
+        var snapshot: List<DownloadedItem> = emptyList()
+        _history.update { cur ->
+            val updated = listOf(newItem) + cur
+            snapshot = updated
+            updated
+        }
         persist()
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             DownloadHistoryStore.save(ctx, snapshot)
@@ -238,8 +254,12 @@ object DownloadRepository {
     }
 
     fun removeHistory(ctx: Context, id: String) {
-        _history.update { h -> h.filter { it.id != id } }
-        val snapshot = _history.value
+        var snapshot: List<DownloadedItem> = emptyList()
+        _history.update { h ->
+            val updated = h.filter { it.id != id }
+            snapshot = updated
+            updated
+        }
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             DownloadHistoryStore.save(ctx, snapshot)
         }
@@ -256,6 +276,7 @@ object DownloadRepository {
                 q.map { if (it.id == item.id) it.copy(status = DownloadItem.Status.QUEUED) else it }
             }
             persist()
+            appCtx?.let { DownloadService.start(it) }
         }
         android.util.Log.d("JecWeb", "requeueForRetry ${item.request.fileName} in ${delayMs}ms")
     }
@@ -324,6 +345,7 @@ object DownloadRepository {
     }
 
     private suspend fun rescanHistoryInternal(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             MediaStoreWriter.scanJecWeb(ctx)
         }

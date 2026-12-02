@@ -45,12 +45,23 @@ fun HistoryTabWin95(
     var downloadMagnet by remember { mutableStateOf<String?>(null) }
     var downloadTitle by remember { mutableStateOf("") }
 
-    suspend fun reload() {
-        loading = true
+    suspend fun reload(showLoader: Boolean = true) {
+        if (showLoader) loading = true
         playlog = PlayLogStore.list(ctx).reversed()
         loading = false
     }
     LaunchedEffect(Unit) { reload() }
+
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+            if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                scope.launch { reload(showLoader = false) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     downloadMagnet?.let { m ->
         DownloadFromMagnetFlow(m, downloadTitle, onDismiss = { downloadMagnet = null })
@@ -103,37 +114,45 @@ fun HistoryTabWin95(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 itemsIndexed(playlog, key = { idx, p -> "pl_${p.time}_${p.title.hashCode()}_$idx" }) { idx, p ->
+                    val effectiveMagnet = p.magnet.ifBlank {
+                        if (p.hash.isNotBlank()) "magnet:?xt=urn:btih:${p.hash}" else ""
+                    }
                     HistoryRowWin95(
                         entry = p,
                         dateStr = fmt.format(Date(p.time * 1000)),
                         onPlay = {
-                            val effectiveMagnet = p.magnet.ifBlank {
-                                if (p.hash.isNotBlank()) "magnet:?xt=urn:btih:${p.hash}" else ""
-                            }
                             if (effectiveMagnet.isBlank()) {
                                 ctx.toast("Торрент мёртв, удалён из истории")
                                 scope.launch {
                                     PlayLogStore.removeAt(ctx, playlog.size - 1 - idx)
-                                    reload()
+                                    reload(showLoader = false)
                                 }
                             } else {
                                 PlayActions.playPhone(ctx, scope, effectiveMagnet, p.title)
                             }
                         },
                         onDownload = {
-                            downloadMagnet = p.magnet
-                            downloadTitle = p.title
+                            if (effectiveMagnet.isBlank()) {
+                                ctx.toast("Нет magnet-ссылки")
+                            } else {
+                                downloadMagnet = effectiveMagnet
+                                downloadTitle = p.title
+                            }
                         },
                         onBookmark = {
-                            scope.launch {
-                                BookmarkStore.addRaw(ctx, p.title, p.magnet)
-                                ctx.toast("В закладки: ${p.title}")
+                            if (effectiveMagnet.isBlank()) {
+                                ctx.toast("Нет magnet-ссылки")
+                            } else {
+                                scope.launch {
+                                    BookmarkStore.addRaw(ctx, p.title, effectiveMagnet)
+                                    ctx.toast("В закладки: ${p.title}")
+                                }
                             }
                         },
                         onRemove = {
                             scope.launch {
                                 PlayLogStore.removeAt(ctx, playlog.size - 1 - idx)
-                                reload()
+                                reload(showLoader = false)
                             }
                         },
                         onLongPress = { pos -> onLongPress(pos, p) }

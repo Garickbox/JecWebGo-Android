@@ -1,7 +1,8 @@
 package com.garickbox.jecwebgo.util
 
 object MagnetUtil {
-    private val RE = Regex("""btih:([a-fA-F0-9]{40})""")
+    private val RE_HEX = Regex("""btih:([a-fA-F0-9]{40})""")
+    private val RE_B32 = Regex("""btih:([a-zA-Z2-7]{32})""")
 
     private val TRACKERS = listOf(
         "udp://tracker.opentrackr.org:1337/announce",
@@ -27,8 +28,25 @@ object MagnetUtil {
     )
 
     fun hashOf(magnet: String): String {
-        val m = RE.find(magnet) ?: return ""
-        return m.groupValues[1].lowercase()
+        RE_HEX.find(magnet)?.let { return it.groupValues[1].lowercase() }
+        val b32 = RE_B32.find(magnet)?.groupValues?.get(1)?.uppercase() ?: return ""
+        val sb = StringBuilder(40)
+        var buf = 0
+        var bits = 0
+        for (ch in b32) {
+            val v = when (ch) {
+                in 'A'..'Z' -> ch - 'A'
+                in '2'..'7' -> ch - '2' + 26
+                else -> return ""
+            }
+            buf = (buf shl 5) or v
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                sb.append("%02x".format((buf ushr bits) and 0xFF))
+            }
+        }
+        return if (sb.length == 40) sb.toString() else ""
     }
 
     fun enrich(magnet: String): String {

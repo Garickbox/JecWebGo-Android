@@ -19,6 +19,9 @@ object TorrServerLauncher {
             File(ctx.filesDir, "torrents_cache").mkdirs()
 
             val logFile = File(ctx.filesDir, "torrserver.log")
+            if (logFile.exists() && logFile.length() > 5L * 1024L * 1024L) {
+                logFile.writeText("")
+            }
             val pb = ProcessBuilder(
                 lib.absolutePath,
                 "-p", "8090",

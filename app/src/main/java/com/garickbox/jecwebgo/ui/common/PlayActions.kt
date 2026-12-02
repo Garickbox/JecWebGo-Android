@@ -21,6 +21,10 @@ object PlayActions {
     private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
 
     fun playPhone(ctx: Context, scope: CoroutineScope, magnet: String, title: String, poster: String = "", description: String = "") {
+        if (magnet.isBlank()) {
+            ctx.toast("Magnet пуст")
+            return
+        }
         bgScope.launch {
             com.garickbox.jecwebgo.ui.player.PendingPlayer.openLoading(title, poster, description)
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Добавляем торрент...")
@@ -84,6 +88,10 @@ object PlayActions {
     }
 
     fun playHash(ctx: Context, scope: CoroutineScope, hash: String, title: String) {
+        if (hash.isBlank()) {
+            ctx.toast("Hash пуст")
+            return
+        }
         bgScope.launch {
             try {
                 ctx.toast("Загрузка торрента…", Toast.LENGTH_SHORT)

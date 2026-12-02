@@ -25,3 +25,6 @@ local.properties
 # Logs
 *.log
 .DS_Store
+
+*.gguf
+Modelfile

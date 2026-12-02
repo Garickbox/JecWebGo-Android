@@ -337,7 +337,7 @@ private fun DetailsDialog(
                                 Text("⬇", fontSize = 14.sp)
                             }
                         }
-                        Divider()
+                        HorizontalDivider()
                     }
                     Spacer(Modifier.height(8.dp))
                 }

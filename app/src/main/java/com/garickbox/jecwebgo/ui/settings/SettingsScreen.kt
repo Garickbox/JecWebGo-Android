@@ -38,6 +38,8 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var s by remember { mutableStateOf(SettingsStore.load(ctx)) }
+    var historyLimitText by remember { mutableStateOf(s.history_limit.toString()) }
+    var playLogLimitText by remember { mutableStateOf(s.play_log_limit.toString()) }
     var dbCount by remember { mutableIntStateOf(0) }
     var dbLastUpdate by remember { mutableStateOf("—") }
     var dbRefreshing by remember { mutableStateOf(false) }
@@ -141,8 +143,8 @@ fun SettingsScreen(
                             SettingLabel("Лимит истории поиска")
                         }
                         Win95TextField(
-                            value = s.history_limit.toString(),
-                            onValueChange = { v -> v.toIntOrNull()?.let { s = s.copy(history_limit = it) } },
+                            value = historyLimitText,
+                            onValueChange = { v -> historyLimitText = v.filter { it.isDigit() }.take(4) },
                             keyboardType = KeyboardType.Number,
                             modifier = Modifier.weight(1f)
                         )
@@ -152,8 +154,8 @@ fun SettingsScreen(
                             SettingLabel("Лимит истории просмотров")
                         }
                         Win95TextField(
-                            value = s.play_log_limit.toString(),
-                            onValueChange = { v -> v.toIntOrNull()?.let { s = s.copy(play_log_limit = it) } },
+                            value = playLogLimitText,
+                            onValueChange = { v -> playLogLimitText = v.filter { it.isDigit() }.take(4) },
                             keyboardType = KeyboardType.Number,
                             modifier = Modifier.weight(1f)
                         )
@@ -238,7 +240,11 @@ fun SettingsScreen(
             ) {
                 Win95Button(
                     onClick = {
-                        SettingsStore.save(ctx, s)
+                        val updated = s.copy(
+                            history_limit = historyLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.history_limit,
+                            play_log_limit = playLogLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.play_log_limit
+                        )
+                        SettingsStore.save(ctx, updated)
                         ctx.toast("Сохранено")
                         onBack()
                     },

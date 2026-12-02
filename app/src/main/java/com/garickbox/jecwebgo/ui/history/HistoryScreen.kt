@@ -86,23 +86,36 @@ private fun HistoryScreenBody() {
         if (playlog.isNotEmpty()) {
             item { Spacer(Modifier.height(8.dp)); Text("Просмотры", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
             itemsIndexed(playlog) { idx, p ->
+                val effectiveMagnet = p.magnet.ifBlank {
+                    if (p.hash.isNotBlank()) "magnet:?xt=urn:btih:${p.hash}" else ""
+                }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text("▶ " + p.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
                         Text(fmt.format(Date(p.time * 1000)), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { PlayActions.playPhone(ctx, scope, p.magnet, p.title) },
+                            Button(onClick = {
+                                if (effectiveMagnet.isBlank()) ctx.toast("Нет magnet-ссылки")
+                                else PlayActions.playPhone(ctx, scope, effectiveMagnet, p.title)
+                            },
                                 modifier = Modifier.weight(1f).height(38.dp), contentPadding = PaddingValues(0.dp)) { Text("▶", fontSize = 15.sp) }
                             Button(onClick = {
-                                downloadMagnet = p.magnet
-                                downloadTitle = p.title
+                                if (effectiveMagnet.isBlank()) ctx.toast("Нет magnet-ссылки")
+                                else {
+                                    downloadMagnet = effectiveMagnet
+                                    downloadTitle = p.title
+                                }
                             }, modifier = Modifier.weight(1f).height(38.dp), contentPadding = PaddingValues(0.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)) { Text("⬇", fontSize = 15.sp) }
                             OutlinedButton(onClick = {
-                                scope.launch {
-                                    BookmarkStore.addRaw(ctx, p.title, p.magnet)
-                                    ctx.toast("В закладки: ${p.title}")
+                                if (effectiveMagnet.isBlank()) {
+                                    ctx.toast("Нет magnet-ссылки")
+                                } else {
+                                    scope.launch {
+                                        BookmarkStore.addRaw(ctx, p.title, effectiveMagnet)
+                                        ctx.toast("В закладки: ${p.title}")
+                                    }
                                 }
                             }, modifier = Modifier.weight(1f).height(38.dp), contentPadding = PaddingValues(0.dp)) { Text("🔖", fontSize = 15.sp) }
                             OutlinedButton(onClick = { scope.launch { PlayLogStore.removeAt(ctx, playlog.size - 1 - idx); reload() } },

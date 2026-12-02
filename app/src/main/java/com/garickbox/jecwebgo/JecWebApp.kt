@@ -14,6 +14,11 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 
 class JecWebApp : Application(), ImageLoaderFactory {
+    override fun onCreate() {
+        super.onCreate()
+        com.garickbox.jecwebgo.data.download.DownloadRepository.init(this)
+    }
+
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
             .respectCacheHeaders(false)

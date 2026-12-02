@@ -36,6 +36,7 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        DownloadRepository.init(this)
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             // Удалить старый канал (мог залипнуть с IMPORTANCE_LOW из CP10.65) — Android не даёт менять importance
@@ -69,13 +70,15 @@ class DownloadService : Service() {
     override fun onDestroy() {
         // Сохраняем файл как «не-pending», чтобы MediaStore не удалил его при убийстве
         try {
-            val cur = DownloadRepository.active.value
-            val uriStr = cur?.existingUri
-            if (!uriStr.isNullOrBlank()) {
-                val uri = android.net.Uri.parse(uriStr)
-                if (MediaStoreWriter.exists(this, uri)) {
-                    MediaStoreWriter.finalizeFile(this, uri)
-                    android.util.Log.d("JecWeb", "onDestroy: finalizeFile ${cur?.request?.fileName}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val cur = DownloadRepository.active.value
+                val uriStr = cur?.existingUri
+                if (!uriStr.isNullOrBlank()) {
+                    val uri = android.net.Uri.parse(uriStr)
+                    if (MediaStoreWriter.exists(this, uri)) {
+                        MediaStoreWriter.finalizeFile(this, uri)
+                        android.util.Log.d("JecWeb", "onDestroy: finalizeFile ${cur?.request?.fileName}")
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -100,7 +103,13 @@ class DownloadService : Service() {
             }
             idleTicks = 0
             running = true
-            try { process(item) } finally { running = false }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    process(item)
+                } else {
+                    DownloadRepository.fail(item, "Требуется Android 10+")
+                }
+            } finally { running = false }
         }
     }
 

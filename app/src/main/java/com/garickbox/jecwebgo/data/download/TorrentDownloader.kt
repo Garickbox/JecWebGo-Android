@@ -108,7 +108,7 @@ object TorrentDownloader {
                 if (result.written <= 0) {
                     android.util.Log.e("JecWeb", "dl.fail $start-$end error=${result.error} http=${result.httpCode}")
                     handle.close()
-                    MediaStoreWriter.delete(ctx, targetUri)
+                    if (downloaded <= 0L) MediaStoreWriter.delete(ctx, targetUri)
                     return@withContext false
                 }
 
@@ -136,8 +136,8 @@ object TorrentDownloader {
             if (downloaded < totalBytes) {
                 android.util.Log.e("JecWeb", "dl.incomplete $downloaded/$totalBytes cancelled=${isCancelled()}")
                 handle.close()
-                // при cancel файл НЕ удаляем — resume потом
-                if (!isCancelled()) MediaStoreWriter.delete(ctx, targetUri)
+                // при cancel или наличии скачанных байтов файл НЕ удаляем — resume потом
+                if (!isCancelled() && downloaded <= 0L) MediaStoreWriter.delete(ctx, targetUri)
                 return@withContext false
             }
 
@@ -149,7 +149,7 @@ object TorrentDownloader {
         } catch (e: Exception) {
             android.util.Log.e("JecWeb", "dl.exception ${e.message}")
             runCatching { handle.close() }
-            if (!isCancelled()) runCatching { MediaStoreWriter.delete(ctx, targetUri) }
+            if (!isCancelled() && downloaded <= 0L) runCatching { MediaStoreWriter.delete(ctx, targetUri) }
             false
         }
     }

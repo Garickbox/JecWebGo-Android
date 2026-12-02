@@ -1,0 +1,344 @@
+package com.garickbox.jecwebgo.ui.player
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.garickbox.jecwebgo.admin.TouchBlockerService
+import com.garickbox.jecwebgo.domain.TorrentFile
+import kotlinx.coroutines.delay
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
+
+@Composable
+internal fun BoxScope.PlayerControlsOverlay(
+    currentTitle: String,
+    isPlaying: Boolean,
+    position: Long,
+    duration: Long,
+    playbackRate: Float,
+    aspectIndex: Int,
+    sleepTimerEndMs: Long,
+    sleepTimerRemaining: Long,
+    audioTracksCount: Int,
+    subTracksCount: Int,
+    seriesList: List<TorrentFile>,
+    currentIdx: Int,
+    mediaPlayer: MediaPlayer,
+    vlcView: VLCVideoLayout,
+    onBack: () -> Unit,
+    onPlaybackRateChange: (Float) -> Unit,
+    onOpenSpeedMenu: () -> Unit,
+    onOpenSleepMenu: () -> Unit,
+    onAspectIndexChange: (Int) -> Unit,
+    onOpenAspectMenu: () -> Unit,
+    onPrevSeries: () -> Unit,
+    onNextSeries: () -> Unit,
+    onOpenAudio: () -> Unit,
+    onOpenSubs: () -> Unit,
+    onOpenSeries: () -> Unit
+) {
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    Row(
+        Modifier.fillMaxWidth().align(Alignment.TopCenter)
+            .background(Color.Black.copy(alpha = 0.6f))
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.Filled.ArrowBack, contentDescription = "Назад", tint = Color.White)
+        }
+        Text(
+            currentTitle, color = Color.White, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 4.dp)
+        )
+        Box(
+            modifier = Modifier
+                .pointerInput(playbackRate) {
+                    detectTapGestures(
+                        onTap = {
+                            val nextRate = when (playbackRate) {
+                                1.0f -> 1.25f
+                                1.25f -> 1.5f
+                                1.5f -> 2.0f
+                                2.0f -> 0.75f
+                                else -> 1.0f
+                            }
+                            onPlaybackRateChange(nextRate)
+                            mediaPlayer.rate = nextRate
+                            android.util.Log.d("JecWeb", "VLC rate set=${nextRate}x get=${mediaPlayer.rate}")
+                        },
+                        onLongPress = { onOpenSpeedMenu() }
+                    )
+                }
+                .padding(horizontal = 8.dp, vertical = 12.dp)
+        ) {
+            Text("${playbackRate}x", color = Color.White, fontSize = 13.sp)
+        }
+        TextButton(
+            onClick = onOpenSleepMenu,
+            contentPadding = PaddingValues(horizontal = 6.dp)
+        ) {
+            val txt = if (sleepTimerEndMs > 0L) {
+                val m = (sleepTimerRemaining / 60000).toInt()
+                val s = ((sleepTimerRemaining / 1000) % 60).toInt()
+                "🌙 %d:%02d".format(m, s)
+            } else "🌙"
+            Text(txt, color = Color.White, fontSize = 13.sp)
+        }
+        val aspectLabelsTop = listOf("Auto", "16:9", "4:3", "1:1", "21:9")
+        Box(
+            modifier = Modifier
+                .pointerInput(aspectIndex) {
+                    detectTapGestures(
+                        onTap = {
+                            val nextIdx = (aspectIndex + 1) % aspectLabelsTop.size
+                            onAspectIndexChange(nextIdx)
+                            val newAspect = if (nextIdx == 0) null else aspectLabelsTop[nextIdx]
+                            applyVlcAspectRatio(mediaPlayer, vlcView, newAspect)
+                        },
+                        onLongPress = { onOpenAspectMenu() }
+                    )
+                }
+                .padding(horizontal = 8.dp, vertical = 12.dp)
+        ) {
+            Text(aspectLabelsTop[aspectIndex], color = Color.White, fontSize = 12.sp)
+        }
+    }
+
+    IconButton(
+        onClick = { if (isPlaying) mediaPlayer.pause() else mediaPlayer.play() },
+        modifier = Modifier.align(Alignment.Center).size(72.dp)
+            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+    ) {
+        Icon(
+            if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            contentDescription = null, tint = Color.White,
+            modifier = Modifier.size(48.dp)
+        )
+    }
+
+    Column(
+        Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        val displayPosMs = if (isScrubbing && duration > 0) (scrubFraction * duration).toLong() else position
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(formatTime(displayPosMs), color = Color.White, fontSize = 11.sp)
+            Slider(
+                value = if (isScrubbing) scrubFraction else if (duration > 0) position.toFloat() / duration.toFloat() else 0f,
+                onValueChange = { v ->
+                    isScrubbing = true
+                    scrubFraction = v
+                },
+                onValueChangeFinished = {
+                    if (duration > 0) mediaPlayer.time = (scrubFraction * duration).toLong()
+                    isScrubbing = false
+                },
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                )
+            )
+            Text(formatTime(duration), color = Color.White, fontSize = 11.sp)
+        }
+        val curIdxInList = seriesList.indexOfFirst { it.id == currentIdx }
+        val showPrev = seriesList.size > 1 && curIdxInList > 0
+        val showNext = seriesList.size > 1 && curIdxInList >= 0 && curIdxInList < seriesList.size - 1
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showPrev) {
+                IconButton(onClick = onPrevSeries) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Предыдущая", tint = Color.White)
+                }
+            }
+            IconButton(onClick = { mediaPlayer.time = (mediaPlayer.time - 10000).coerceAtLeast(0) }) {
+                Icon(Icons.Filled.Replay10, contentDescription = "-10с", tint = Color.White)
+            }
+            if (audioTracksCount > 1) {
+                IconButton(onClick = onOpenAudio) {
+                    Icon(Icons.Filled.Audiotrack, contentDescription = "Аудио", tint = Color.White)
+                }
+            }
+            if (subTracksCount > 0) {
+                IconButton(onClick = onOpenSubs) {
+                    Icon(Icons.Filled.Subtitles, contentDescription = "Субтитры", tint = Color.White)
+                }
+            }
+            IconButton(onClick = onOpenSeries) {
+                Icon(Icons.Filled.VideoLibrary, contentDescription = "Серии", tint = Color.White)
+            }
+            IconButton(onClick = { mediaPlayer.time = mediaPlayer.time + 10000 }) {
+                Icon(Icons.Filled.Forward10, contentDescription = "+10с", tint = Color.White)
+            }
+            if (showNext) {
+                IconButton(onClick = onNextSeries) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "Следующая", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlayerLockedOverlay(
+    context: Context,
+    activity: Activity?,
+    lockIconPulse: Boolean,
+    onLockPulseChange: (Boolean) -> Unit,
+    onUnlock: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { onLockPulseChange(true) },
+                    onLongPress = {
+                        onUnlock()
+                        onLockPulseChange(false)
+                        vibrateShort(context)
+                        TouchBlockerService.stop(context)
+                        try {
+                            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            android.util.Log.d("JecWeb", "orientation UNSPECIFIED")
+                        } catch (_: Exception) {}
+                        android.util.Log.d("JecWeb", "UI lock OFF")
+                    }
+                )
+            }
+    ) {
+        if (lockIconPulse) {
+            Text(
+                "🔒",
+                fontSize = 24.sp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 80.dp, start = 16.dp)
+            )
+            LaunchedEffect(lockIconPulse) {
+                delay(1500)
+                onLockPulseChange(false)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.SleepTimerBadges(
+    firstFrameReady: Boolean,
+    sleepTimerEndMs: Long,
+    sleepTimerRemaining: Long,
+    controlsVisible: Boolean,
+    lockIconPulse: Boolean
+) {
+    if (firstFrameReady && sleepTimerEndMs > 0L && sleepTimerRemaining in 1L..60000L) {
+        val mm = (sleepTimerRemaining / 60000L).toInt()
+        val ss = ((sleepTimerRemaining / 1000L) % 60L).toInt()
+        Text(
+            "🌙 %d:%02d".format(mm, ss),
+            color = Color.White,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 80.dp)
+                .background(Color.Black.copy(alpha = 0.85f))
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+        )
+    }
+    if (firstFrameReady && sleepTimerEndMs > 0L && sleepTimerRemaining > 60000L && (controlsVisible || lockIconPulse)) {
+        val mm = (sleepTimerRemaining / 60000L).toInt()
+        val ss = ((sleepTimerRemaining / 1000L) % 60L).toInt()
+        Text(
+            "🌙 %d:%02d".format(mm, ss),
+            color = Color.White.copy(alpha = 0.6f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 120.dp, end = 16.dp)
+                .background(Color.Black.copy(alpha = 0.4f))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+internal fun RestrictedSettingsDialog(
+    context: Context,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("🔐 Разрешить Accessibility") },
+        text = {
+            Text(
+                "На Android 13+ нужно разрешить ограниченные настройки:\n\n" +
+                    "1. Открыть настройки приложения\n" +
+                    "2. Меню ⋮ (справа сверху) → «Разрешить ограниченные настройки»\n" +
+                    "3. Настройки → Специальные возможности → JecWeb Go → включить\n\n" +
+                    "Без этого TouchBlocker не сможет блокировать системные свайпы."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                try {
+                    val i = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + context.packageName)
+                    )
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(i)
+                } catch (_: Exception) {}
+            }) { Text("Настройки приложения") }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                onDismiss()
+                try {
+                    val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(i)
+                } catch (_: Exception) {}
+            }) { Text("Accessibility") }
+        }
+    )
+}

@@ -23,7 +23,8 @@ data class AiState(
     val descTitle: String = "",
     val descText: String = "",
     val loading: Boolean = false,
-    val history: List<ChatMessage> = emptyList()
+    val history: List<ChatMessage> = emptyList(),
+    val pendingSearch: Pair<String, String>? = null
 )
 
 class AiViewModel : ViewModel() {
@@ -74,7 +75,8 @@ class AiViewModel : ViewModel() {
                     _state.update { it.copy(
                         loading = false,
                         messages = it.messages + UiMessage("assistant", "Ищу: ${action.search_query}"),
-                        history = it.history + ChatMessage("user", text) + ChatMessage("assistant", action.search_query)
+                        history = it.history + ChatMessage("user", text) + ChatMessage("assistant", action.search_query),
+                        pendingSearch = action.search_query to action.search_type
                     ) }
                 }
                 else -> _state.update { it.copy(loading = false) }
@@ -186,6 +188,10 @@ class AiViewModel : ViewModel() {
 
     fun clearDesc() {
         _state.update { it.copy(descTitle = "", descText = "") }
+    }
+
+    fun consumeSearch() {
+        _state.update { it.copy(pendingSearch = null) }
     }
 
     fun clear() { _state.value = AiState() }

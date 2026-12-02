@@ -45,6 +45,12 @@ fun AiSheet(
     var input by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
+    LaunchedEffect(s.pendingSearch) {
+        val req = s.pendingSearch ?: return@LaunchedEffect
+        vm.consumeSearch()
+        onSearch(req.first, req.second)
+        onDismiss()
+    }
 
     Dialog(
         onDismissRequest = onDismiss,

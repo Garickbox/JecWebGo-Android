@@ -46,18 +46,33 @@ fun shareMagnet(ctx: Context, magnet: String, title: String) {
 fun openDownloadsFolder(ctx: Context) {
     val authority = "com.android.externalstorage.documents"
     val docId = "primary:Download/JecWeb"
-    val uri = try {
-        DocumentsContract.buildDocumentUri(authority, docId)
-    } catch (_: Exception) { return }
     try {
+        val uri = DocumentsContract.buildDocumentUri(authority, docId)
+        val i = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(i)
+        return
+    } catch (_: Exception) {}
+    try {
+        val uri = Uri.parse("content://$authority/root/primary")
         val i = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         ctx.startActivity(i)
-    } catch (_: Exception) {
-        ctx.toast("Не удалось открыть папку")
-    }
+        return
+    } catch (_: Exception) {}
+    try {
+        val i = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse("file:///storage/emulated/0/Download/JecWeb"), "resource/folder")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(i)
+        return
+    } catch (_: Exception) {}
+    ctx.toast("Папка: /storage/emulated/0/Download/JecWeb")
 }
 
 fun openFile(ctx: Context, uriStr: String) {
