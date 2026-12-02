@@ -48,26 +48,9 @@ fun LoadingView(
 ) {
     val url = remember(poster) { PosterUtil.posterUrl(poster) }
 
-    // Match по нормализации — без "contains" для коротких (<4) во избежание ложных срабатываний
+    // O(1) match по предварительному индексу TmdbCache (0 мс на UI-потоке)
     val currentMovie = remember(title) {
-        try {
-            val tmdb = TmdbCache.peek() ?: return@remember null
-            if (title.isBlank()) return@remember null
-            val cleanT = TitleUtil.cleanTitle(title).trim()
-            if (cleanT.length < 2) return@remember null
-            fun norm(s: String) = s.lowercase().replace(Regex("[^а-яёa-z0-9]"), "")
-            val normT = norm(cleanT)
-            if (normT.isBlank()) return@remember null
-            val candidates = mutableListOf(normT)
-            if (cleanT.contains(":")) candidates.add(norm(cleanT.substringBefore(":")))
-            if (cleanT.contains(" - ")) candidates.add(norm(cleanT.substringBefore(" - ")))
-            tmdb.movies.find { m ->
-                val nmT = norm(TitleUtil.cleanTitle(m.title))
-                val nmO = norm(m.original_title)
-                // ТОЛЬКО exact — никаких startsWith/contains (Интерны != Интерн)
-                candidates.any { c -> c.isNotBlank() && (nmT == c || nmO == c) }
-            }
-        } catch (_: Exception) { null }
+        try { TmdbCache.findByTitle(title) } catch (_: Exception) { null }
     }
 
     // Описание: параметр → overview → tagline → ""

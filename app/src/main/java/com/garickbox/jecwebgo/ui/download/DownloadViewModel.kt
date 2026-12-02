@@ -68,75 +68,73 @@ data class DownloadUiState(
         val title: String
     )
 
-    // ═══ Derived: queue groups ═══
-    val queueGroups: List<QueueGroup>
-        get() {
-            if (filter == Filter.DONE || filter == Filter.ACTIVE) return emptyList()
-            val grouped = queue.groupBy { "${it.request.title}|${it.request.relPath.substringBeforeLast("/", "")}" }
-            var result = grouped.map { (key, items) ->
-                val first = items.first()
-                QueueGroup(
-                    key = key,
-                    title = first.request.title,
-                    parentDir = first.request.relPath.substringBeforeLast("/", ""),
-                    items = items,
-                    totalBytes = items.sumOf { it.request.totalBytes },
-                    isPaused = items.all { it.status == DownloadItem.Status.PAUSED },
-                    downloadedBytes = items.sumOf { it.downloadedBytes }
-                )
-            }
-            if (filter == Filter.QUEUE) result = result.filter { !it.isPaused }
-            if (filter == Filter.PAUSED) result = result.filter { it.isPaused }
-            if (search.isNotBlank()) {
-                val q = search.lowercase()
-                result = result.filter { g ->
-                    g.title.lowercase().contains(q) ||
-                        g.items.any { it.request.fileName.lowercase().contains(q) }
-                }
-            }
-            return when (sort) {
-                Sort.NAME -> result.sortedBy { it.title.lowercase() }
-                Sort.SIZE -> result.sortedByDescending { it.totalBytes }
-                else -> result  // DEFAULT = порядок из repository
+    // ═══ Derived: queue groups (кэшируются на инстанс state — не пересчитываются повторно на каждом тике) ═══
+    val queueGroups: List<QueueGroup> by lazy(LazyThreadSafetyMode.NONE) {
+        if (filter == Filter.DONE || filter == Filter.ACTIVE) return@lazy emptyList()
+        val grouped = queue.groupBy { "${it.request.title}|${it.request.relPath.substringBeforeLast("/", "")}" }
+        var result = grouped.map { (key, items) ->
+            val first = items.first()
+            QueueGroup(
+                key = key,
+                title = first.request.title,
+                parentDir = first.request.relPath.substringBeforeLast("/", ""),
+                items = items,
+                totalBytes = items.sumOf { it.request.totalBytes },
+                isPaused = items.all { it.status == DownloadItem.Status.PAUSED },
+                downloadedBytes = items.sumOf { it.downloadedBytes }
+            )
+        }
+        if (filter == Filter.QUEUE) result = result.filter { !it.isPaused }
+        if (filter == Filter.PAUSED) result = result.filter { it.isPaused }
+        if (search.isNotBlank()) {
+            val q = search.lowercase()
+            result = result.filter { g ->
+                g.title.lowercase().contains(q) ||
+                    g.items.any { it.request.fileName.lowercase().contains(q) }
             }
         }
+        when (sort) {
+            Sort.NAME -> result.sortedBy { it.title.lowercase() }
+            Sort.SIZE -> result.sortedByDescending { it.totalBytes }
+            else -> result  // DEFAULT = порядок из repository
+        }
+    }
 
     // ═══ Derived: filtered history ═══
-    val filteredHistory: List<DownloadedItem>
-        get() {
-            if (filter != Filter.ALL && filter != Filter.DONE) return emptyList()
-            var r = history
-            if (search.isNotBlank()) {
-                val q = search.lowercase()
-                r = r.filter { it.fileName.lowercase().contains(q) || it.title.lowercase().contains(q) }
-            }
-            return when (sort) {
-                Sort.NAME -> r.sortedBy { it.fileName.lowercase() }
-                Sort.DATE -> r.sortedByDescending { it.completedAt }
-                else -> r
-            }
+    val filteredHistory: List<DownloadedItem> by lazy(LazyThreadSafetyMode.NONE) {
+        if (filter != Filter.ALL && filter != Filter.DONE) return@lazy emptyList()
+        var r = history
+        if (search.isNotBlank()) {
+            val q = search.lowercase()
+            r = r.filter { it.fileName.lowercase().contains(q) || it.title.lowercase().contains(q) }
         }
+        when (sort) {
+            Sort.NAME -> r.sortedBy { it.fileName.lowercase() }
+            Sort.DATE -> r.sortedByDescending { it.completedAt }
+            else -> r
+        }
+    }
 
     // ═══ Derived: группировка history по relativePath ═══
-    val historyGroups: List<HistoryGroup>
-        get() {
-            val flat = filteredHistory
-            if (flat.isEmpty()) return emptyList()
-            val rootItems = flat.filter { it.relativePath.isBlank() }
-            val folderItems = flat.filter { it.relativePath.isNotBlank() }
-                .groupBy { it.relativePath }
-                .map { (key, items) -> HistoryGroup(key = key, name = key, items = items) }
-                .sortedBy { it.name.lowercase() }
-            val result = mutableListOf<HistoryGroup>()
-            if (folderItems.isNotEmpty()) result.addAll(folderItems)
-            if (rootItems.isNotEmpty()) result.add(HistoryGroup(key = "", name = "Корень", items = rootItems))
-            return result
-        }
+    val historyGroups: List<HistoryGroup> by lazy(LazyThreadSafetyMode.NONE) {
+        val flat = filteredHistory
+        if (flat.isEmpty()) return@lazy emptyList()
+        val rootItems = flat.filter { it.relativePath.isBlank() }
+        val folderItems = flat.filter { it.relativePath.isNotBlank() }
+            .groupBy { it.relativePath }
+            .map { (key, items) -> HistoryGroup(key = key, name = key, items = items) }
+            .sortedBy { it.name.lowercase() }
+        val result = mutableListOf<HistoryGroup>()
+        if (folderItems.isNotEmpty()) result.addAll(folderItems)
+        if (rootItems.isNotEmpty()) result.add(HistoryGroup(key = "", name = "Корень", items = rootItems))
+        result
+    }
 
     // ═══ Derived: показать активную секцию ═══
-    val showActiveSection: Boolean
-        get() = (filter == Filter.ALL || filter == Filter.ACTIVE) &&
+    val showActiveSection: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        (filter == Filter.ALL || filter == Filter.ACTIVE) &&
             (search.isBlank() || (active?.request?.title?.lowercase()?.contains(search.lowercase()) == true))
+    }
 }
 
 // ═══════════════════════════════════════════════════════════

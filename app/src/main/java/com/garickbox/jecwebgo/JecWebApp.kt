@@ -7,11 +7,10 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 import coil.request.ErrorResult
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.garickbox.jecwebgo.data.network.HttpClient
 
 class JecWebApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
@@ -23,12 +22,7 @@ class JecWebApp : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .respectCacheHeaders(false)
             .callFactory(
-                OkHttpClient.Builder()
-                    .callTimeout(30, TimeUnit.SECONDS)
-                    .connectTimeout(15, TimeUnit.SECONDS)
-                    .readTimeout(30, TimeUnit.SECONDS)
-                    .writeTimeout(15, TimeUnit.SECONDS)
-                    .build()
+                HttpClient.newDerivedClient(connectSec = 15, readSec = 30, writeSec = 15, callSec = 30)
             )
             .diskCache {
                 DiskCache.Builder()
@@ -43,7 +37,7 @@ class JecWebApp : Application(), ImageLoaderFactory {
             }
             .eventListener(object : EventListener {
                 override fun onSuccess(request: ImageRequest, result: SuccessResult) {
-                    Log.d("JecWeb:poster", "OK ${request.data}")
+                    if (BuildConfig.DEBUG) Log.d("JecWeb:poster", "OK ${request.data}")
                 }
                 override fun onError(request: ImageRequest, result: ErrorResult) {
                     Log.e("JecWeb:poster", "ERR ${request.data} → ${result.throwable.message}")

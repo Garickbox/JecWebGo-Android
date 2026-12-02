@@ -152,39 +152,41 @@ fun GenreGrid(
         contentPadding = PaddingValues(bottom = 80.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item { SectionHeader("Жанры") }
-        item {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(6),
-                modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                userScrollEnabled = false
-            ) {
-                items(genres, key = { it.id }) { g ->
-                    TileCard(emoji = g.emoji, name = g.name) { onGenreClick(g) }
+        item(key = "hdr_genres") { SectionHeader("Жанры") }
+        val genreRows = genres.chunked(6)
+        genreRows.forEachIndexed { rIdx, rowGenres ->
+            item(key = "g_row_$rIdx") {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    rowGenres.forEach { g ->
+                        TileCard(emoji = g.emoji, name = g.name, modifier = Modifier.weight(1f)) { onGenreClick(g) }
+                    }
+                    repeat(6 - rowGenres.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
-        item {
+        item(key = "hdr_cats") {
             Spacer(Modifier.height(4.dp))
             SectionHeader("Категории")
         }
-        item {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(6),
-                modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                userScrollEnabled = false
-            ) {
-                items(TMDB_CATEGORIES) { c ->
-                    TileCard(emoji = c.emoji, name = c.name) { onCategoryClick(c) }
+        val catRows = TMDB_CATEGORIES.chunked(6)
+        catRows.forEachIndexed { rIdx, rowCats ->
+            item(key = "c_row_$rIdx") {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    rowCats.forEach { c ->
+                        TileCard(emoji = c.emoji, name = c.name, modifier = Modifier.weight(1f)) { onCategoryClick(c) }
+                    }
+                    repeat(6 - rowCats.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
         if (heroActors.isNotEmpty()) {
-            item {
+            item(key = "hdr_actors") {
                 Spacer(Modifier.height(4.dp))
                 Row(
                     Modifier.fillMaxWidth(),
@@ -203,8 +205,8 @@ fun GenreGrid(
                 }
             }
             val rows = heroActors.chunked(6)
-            rows.forEachIndexed { _, rowActors ->
-                item {
+            rows.forEachIndexed { rIdx, rowActors ->
+                item(key = "a_row_${seed}_$rIdx") {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -243,9 +245,9 @@ private fun SectionHeader(text: String) {
 }
 
 @Composable
-private fun TileCard(emoji: String, name: String, onClick: () -> Unit) {
+private fun TileCard(emoji: String, name: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Card(
-        Modifier.fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick),
+        modifier.fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -265,7 +267,7 @@ private fun TileCard(emoji: String, name: String, onClick: () -> Unit) {
 
 @Composable
 private fun ActorTile(actor: TmdbActor, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val url = TmdbRepository.actorPhotoUrl(actor.profile_file)
+    val url = remember(actor.id, actor.profile_file) { TmdbRepository.actorPhotoUrl(actor.profile_file) }
     Column(
         modifier.aspectRatio(0.7f).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -280,7 +282,7 @@ private fun ActorTile(actor: TmdbActor, modifier: Modifier = Modifier, onClick: 
                 AsyncImage(
                     model = url,
                     contentDescription = actor.name,
-                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
             } else {

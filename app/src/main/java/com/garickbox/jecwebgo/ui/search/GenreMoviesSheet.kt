@@ -141,8 +141,8 @@ private fun MovieCard(movie: TmdbMovie, onClick: () -> Unit) {
     val mctx = LocalContext.current
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(10.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-            val url = TmdbRepository.posterUrl(movie)
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), Alignment.Center) {
+            val url = remember(movie.id, movie.poster_file) { TmdbRepository.posterUrl(movie) }
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Text("🎬", fontSize = 32.sp)
             }
             if (url.isNotBlank()) {
@@ -150,7 +150,7 @@ private fun MovieCard(movie: TmdbMovie, onClick: () -> Unit) {
                     coil.request.ImageRequest.Builder(mctx).data(url).size(400, 600).crossfade(false).build()
                 }
                 AsyncImage(model = req, contentDescription = movie.title,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop)
             }
             if (movie.rating > 0.0) {

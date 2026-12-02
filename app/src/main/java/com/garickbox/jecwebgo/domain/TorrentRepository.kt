@@ -1,10 +1,12 @@
 package com.garickbox.jecwebgo.domain
 
+import com.garickbox.jecwebgo.data.network.DataRepository
 import com.garickbox.jecwebgo.data.network.HttpClient
+import com.garickbox.jecwebgo.data.network.TmdbCache
+import com.garickbox.jecwebgo.data.network.TorrentItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -18,6 +20,7 @@ object TorrentRepository {
     private const val BASE = "http://127.0.0.1:8090"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val media = "application/json; charset=utf-8".toMediaType()
+    private val downloadProbeClient = HttpClient.newDerivedClient(connectSec = 3, readSec = 15)
 
     private fun post(body: String): String {
         val req = Request.Builder().url("$BASE/torrents").post(body.toRequestBody(media)).build()
@@ -27,7 +30,7 @@ object TorrentRepository {
     suspend fun add(magnet: String): String? = withContext(Dispatchers.IO) {
         try {
             val enriched = com.garickbox.jecwebgo.util.MagnetUtil.enrich(magnet)
-            val b = buildJsonObject { put("action","add"); put("link",enriched); put("save_to_db", true) }.toString()
+            val b = buildJsonObject { put("action", "add"); put("link", enriched); put("save_to_db", true) }.toString()
             val resp = post(b)
             android.util.Log.d("JecWeb", "add resp: ${resp.take(300)}")
             json.parseToJsonElement(resp).jsonObject["hash"]?.jsonPrimitive?.contentOrNull
@@ -43,7 +46,7 @@ object TorrentRepository {
         val firstVideoName: String
     )
 
-    private val VIDEO_EXT_SET = setOf("mp4","mkv","avi","mov","wmv","webm","flv","m4v","ts","m2ts")
+    private val VIDEO_EXT_SET = setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
 
     /**
      * Добавляет торрент и СРАЗУ возвращает hash + первый video (из data.TorrServer.Files).
@@ -52,52 +55,24 @@ object TorrentRepository {
     suspend fun addWithFile(magnet: String): AddResult? = withContext(Dispatchers.IO) {
         try {
             val enriched = com.garickbox.jecwebgo.util.MagnetUtil.enrich(magnet)
-            val b = buildJsonObject { put("action","add"); put("link",enriched); put("save_to_db", true) }.toString()
+            val b = buildJsonObject { put("action", "add"); put("link", enriched); put("save_to_db", true) }.toString()
             val resp = post(b)
             android.util.Log.d("JecWeb", "addWithFile resp: ${resp.take(400)}")
             val root = json.parseToJsonElement(resp).jsonObject
             val hash = root["hash"]?.jsonPrimitive?.contentOrNull ?: return@withContext null
-            // data — вложенная JSON-строка
-            val dataStr = root["data"]?.jsonPrimitive?.contentOrNull
-            var firstIdx = 1
-            var firstName = ""
-            var found = false
-            if (!dataStr.isNullOrBlank()) {
-                try {
-                    val inner = json.parseToJsonElement(dataStr).jsonObject
-                    val files = inner["TorrServer"]?.jsonObject?.get("Files")?.jsonArray
-                    if (files != null) {
-                        for (el in files) {
-                            val o = el.jsonObject
-                            val id = o["id"]?.jsonPrimitive?.intOrNull ?: continue
-                            val path = o["path"]?.jsonPrimitive?.contentOrNull ?: continue
-                            val len = o["length"]?.jsonPrimitive?.longOrNull ?: 0L
-                            val ext = path.substringAfterLast(".", "").lowercase()
-                            if (ext in VIDEO_EXT_SET && len > 0) {
-                                firstIdx = id
-                                firstName = path.substringAfterLast("/")
-                                found = true
-                                break
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("JecWeb", "addWithFile data parse: ${e.message}")
-                }
+            val files = parseFilesFromObj(root)
+            val firstVideo = files.firstOrNull { f ->
+                f.path.substringAfterLast(".", "").lowercase() in VIDEO_EXT_SET
             }
-            if (!found) {
-                android.util.Log.w("JecWeb", "addWithFile: no video in add resp, polling up to 40s")
-                val video = waitForVideo(hash, 40000L)
-                if (video != null) {
-                    firstIdx = video.id
-                    firstName = video.path.substringAfterLast("/")
-                    found = true
-                } else {
-                    android.util.Log.e("JecWeb", "addWithFile: no video after 40s, abort")
-                    return@withContext null
-                }
+            if (firstVideo != null) {
+                return@withContext AddResult(hash, firstVideo.id, firstVideo.path.substringAfterLast("/"))
             }
-            AddResult(hash, firstIdx, firstName)
+            android.util.Log.w("JecWeb", "addWithFile: no video in add resp, polling up to 40s")
+            val video = waitForVideo(hash, 40000L) ?: run {
+                android.util.Log.e("JecWeb", "addWithFile: no video after 40s, abort")
+                return@withContext null
+            }
+            AddResult(hash, video.id, video.path.substringAfterLast("/"))
         } catch (e: Exception) {
             android.util.Log.e("JecWeb", "addWithFile fail: ${e.message}")
             null
@@ -110,53 +85,78 @@ object TorrentRepository {
                 put("action", "add"); put("torrent", b64); put("save_to_db", true)
             }.toString()
             json.parseToJsonElement(post(b)).jsonObject["hash"]?.jsonPrimitive?.contentOrNull
-        } catch (e: Exception) { null }
+        } catch (_: Exception) { null }
     }
 
     suspend fun list(): JsonArray = withContext(Dispatchers.IO) {
         try {
-            val b = buildJsonObject { put("action","list") }.toString()
+            val b = buildJsonObject { put("action", "list") }.toString()
             json.parseToJsonElement(post(b)).jsonArray
-        } catch (e: Exception) { JsonArray(emptyList()) }
+        } catch (_: Exception) { JsonArray(emptyList()) }
     }
 
     suspend fun get(hash: String): JsonObject? = withContext(Dispatchers.IO) {
         try {
-            val b = buildJsonObject { put("action","get"); put("hash",hash) }.toString()
+            val b = buildJsonObject { put("action", "get"); put("hash", hash) }.toString()
             json.parseToJsonElement(post(b)).jsonObject
-        } catch (e: Exception) { null }
+        } catch (_: Exception) { null }
     }
 
-    /** Ждёт появления видеофайла в metadata (до timeoutMs), опрашивая getFiles каждую 1с. */
+    private fun parseFilesFromObj(obj: JsonObject): List<TorrentFile> {
+        obj["file_stats"]?.jsonArray?.let { stats ->
+            val list = stats.mapNotNull { el ->
+                val o = el.jsonObject
+                val id = o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                val path = o["path"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val len = o["length"]?.jsonPrimitive?.longOrNull ?: 0L
+                if (len > 0) TorrentFile(id, path, len) else null
+            }
+            if (list.isNotEmpty()) return list
+        }
+        obj["data"]?.jsonPrimitive?.contentOrNull?.let { dataStr ->
+            if (dataStr.isNotBlank()) {
+                return try {
+                    val inner = json.parseToJsonElement(dataStr).jsonObject
+                    val files = inner["TorrServer"]?.jsonObject?.get("Files")?.jsonArray ?: return emptyList()
+                    files.mapNotNull { el ->
+                        val o = el.jsonObject
+                        val id = o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                        val path = o["path"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        val len = o["length"]?.jsonPrimitive?.longOrNull ?: 0L
+                        if (len > 0) TorrentFile(id, path, len) else null
+                    }
+                } catch (_: Exception) { emptyList() }
+            }
+        }
+        return emptyList()
+    }
+
+    /** Один HTTP get(hash) за итерацию + cancellable delay вместо блокирующего сна. */
     suspend fun waitForVideo(hash: String, timeoutMs: Long = 90000L): TorrentFile? = withContext(Dispatchers.IO) {
         val deadline = System.currentTimeMillis() + timeoutMs
         var polls = 0
         var lastStat = -1
         while (System.currentTimeMillis() < deadline) {
             polls++
-            val stat = try {
-                val g = get(hash)
-                g?.get("stat")?.jsonPrimitive?.intOrNull ?: -1
-            } catch (e: Exception) { -1 }
-            val files = getFiles(hash)
+            val obj = try { get(hash) } catch (_: Exception) { null }
+            val stat = obj?.get("stat")?.jsonPrimitive?.intOrNull ?: -1
+            val files = if (obj != null) parseFilesFromObj(obj) else emptyList()
             if (polls % 5 == 0 || stat != lastStat) {
                 android.util.Log.d("JecWeb", "waitForVideo poll=$polls stat=$stat files=${files.size}")
                 lastStat = stat
             }
             if (files.isNotEmpty()) {
                 val video = files.firstOrNull { f ->
-                    val ext = f.path.substringAfterLast(".", "").lowercase()
-                    ext in VIDEO_EXT_SET && f.length > 0
+                    f.path.substringAfterLast(".", "").lowercase() in VIDEO_EXT_SET && f.length > 0
                 } ?: files.firstOrNull { f ->
-                    val ext = f.path.substringAfterLast(".", "").lowercase()
-                    ext in VIDEO_EXT_SET
+                    f.path.substringAfterLast(".", "").lowercase() in VIDEO_EXT_SET
                 }
                 if (video != null) {
                     android.util.Log.d("JecWeb", "waitForVideo: found ${video.path} len=${video.length} stat=$stat after ${polls}s")
                     return@withContext video
                 }
             }
-            Thread.sleep(1000)
+            delay(800L)
         }
         android.util.Log.w("JecWeb", "waitForVideo: timeout ${timeoutMs}ms, no video")
         null
@@ -165,32 +165,7 @@ object TorrentRepository {
     suspend fun getFiles(hash: String): List<TorrentFile> = withContext(Dispatchers.IO) {
         try {
             val obj = get(hash) ?: return@withContext emptyList()
-            // ФОРМАТ 1 (YouROK): obj["file_stats"] = [{id,path,length}]
-            obj["file_stats"]?.jsonArray?.let { stats ->
-                val list = stats.mapNotNull { el ->
-                    val o = el.jsonObject
-                    val id = o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                    val path = o["path"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val len = o["length"]?.jsonPrimitive?.longOrNull ?: 0L
-                    if (len > 0) TorrentFile(id, path, len) else null
-                }
-                if (list.isNotEmpty()) return@withContext list
-            }
-            // ФОРМАТ 2 (MatriX.150): obj["data"] = "{\"TorrServer\":{\"Files\":[...]}}" (JSON-строка!)
-            obj["data"]?.jsonPrimitive?.contentOrNull?.let { dataStr ->
-                if (dataStr.isNotBlank()) {
-                    val inner = json.parseToJsonElement(dataStr).jsonObject
-                    val files = inner["TorrServer"]?.jsonObject?.get("Files")?.jsonArray ?: return@withContext emptyList()
-                    return@withContext files.mapNotNull { el ->
-                        val o = el.jsonObject
-                        val id = o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-                        val path = o["path"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                        val len = o["length"]?.jsonPrimitive?.longOrNull ?: 0L
-                        if (len > 0) TorrentFile(id, path, len) else null
-                    }
-                }
-            }
-            emptyList()
+            parseFilesFromObj(obj)
         } catch (e: Exception) {
             android.util.Log.e("JecWeb", "getFiles err: ${e.message}")
             emptyList()
@@ -198,28 +173,21 @@ object TorrentRepository {
     }
 
     suspend fun stop(hash: String): Unit = withContext(Dispatchers.IO) {
-        try { post(buildJsonObject { put("action","stop"); put("link",hash) }.toString()); Unit } catch (_: Exception) {}
+        try { post(buildJsonObject { put("action", "stop"); put("link", hash) }.toString()); Unit } catch (_: Exception) {}
     }
 
     suspend fun rem(hash: String): Unit = withContext(Dispatchers.IO) {
-        try { post(buildJsonObject { put("action","rem"); put("hash",hash) }.toString()); Unit } catch (_: Exception) {}
-    }
-
-    private val probeClient: okhttp3.OkHttpClient by lazy {
-        okhttp3.OkHttpClient.Builder()
-            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        try { post(buildJsonObject { put("action", "rem"); put("hash", hash) }.toString()); Unit } catch (_: Exception) {}
     }
 
     fun isAlive(): Boolean = try {
         val req = Request.Builder().url("$BASE/").head().build()
-        HttpClient.client.newCall(req).execute().use { it.code in 200..499 }
+        HttpClient.probeClient.newCall(req).execute().use { it.code in 200..499 }
     } catch (_: Exception) { false }
 
     fun isAliveAt(ip: String, port: Int = 8090): Boolean = try {
         val req = Request.Builder().url("http://$ip:$port/").head().build()
-        HttpClient.client.newCall(req).execute().use { it.code in 200..499 }
+        HttpClient.probeClient.newCall(req).execute().use { it.code in 200..499 }
     } catch (_: Exception) { false }
 
     suspend fun firstHash(): String? = withContext(Dispatchers.IO) {
@@ -233,11 +201,6 @@ object TorrentRepository {
         } catch (_: Exception) { null }
     }
 
-    /**
-     * Прогрев торрента БЕЗ &play (низкий приоритет) — раскручивает пиры,
-     * заполняет кэш TorrServer для последующего sequential download.
-     * Параллельные Range-запросы заставляют TorrServer качать с разных пиров.
-     */
     /** Лёгкая предзагрузка конкретного файла (для бесшовного перехода на след. серию) */
     suspend fun preloadFile(hash: String, index: Int, totalMB: Int = 10, threads: Int = 2) = withContext(Dispatchers.IO) {
         val url = "$BASE/stream?link=$hash&index=$index"
@@ -271,6 +234,45 @@ object TorrentRepository {
         jobs.forEach { it.await() }
     }
 
+    /**
+     * Быстрый опрос прогрева для запуска VLC:
+     * не ждём слепо 3с, если TorrServer уже отдаёт первые 64 KB (горячий кэш/быстрые пиры),
+     * и выходим по maxWaitMs для холодных торрентов.
+     */
+    suspend fun waitReadyWarm(hash: String, index: Int, maxWaitMs: Long = 3000L): Boolean = withContext(Dispatchers.IO) {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        val url = "$BASE/stream?link=$hash&index=$index&play"
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                val stat = get(hash)?.get("stat")?.jsonPrimitive?.intOrNull ?: -1
+                if (stat > 2) {
+                    val req = Request.Builder().url(url).header("Range", "bytes=0-65535").get().build()
+                    val got = HttpClient.probeClient.newCall(req).execute().use { resp ->
+                        if (resp.code in 200..299) {
+                            val stream = resp.body?.byteStream()
+                            if (stream != null) {
+                                val buf = ByteArray(16384)
+                                var total = 0
+                                while (total < 32768) {
+                                    val n = stream.read(buf)
+                                    if (n <= 0) break
+                                    total += n
+                                }
+                                runCatching { stream.close() }
+                                total
+                            } else 0
+                        } else 0
+                    }
+                    if (got >= 32768) return@withContext true
+                }
+            } catch (_: Exception) {}
+            val rem = deadline - System.currentTimeMillis()
+            if (rem <= 0L) break
+            delay(minOf(350L, rem))
+        }
+        false
+    }
+
     suspend fun waitReady(hash: String, index: Int = 1, timeoutMs: Long = 30000L): Boolean = withContext(Dispatchers.IO) {
         val deadline = System.currentTimeMillis() + timeoutMs
         val url = "$BASE/stream?link=$hash&index=$index&play"
@@ -278,19 +280,18 @@ object TorrentRepository {
         while (System.currentTimeMillis() < deadline) {
             try {
                 val stat = try {
-                    val g = get(hash)
-                    g?.get("stat")?.jsonPrimitive?.intOrNull ?: -1
-                } catch (e: Exception) { -1 }
+                    get(hash)?.get("stat")?.jsonPrimitive?.intOrNull ?: -1
+                } catch (_: Exception) { -1 }
                 if (stat != lastStat) {
                     android.util.Log.d("JecWeb", "waitReady: stat=$stat")
                     lastStat = stat
                 }
                 if (stat in 0..2) {
-                    Thread.sleep(1000)
+                    delay(800L)
                     continue
                 }
                 val req = Request.Builder().url(url).header("Range", "bytes=0-1").get().build()
-                val (code, bytesRead) = probeClient.newCall(req).execute().use {
+                val (code, bytesRead) = HttpClient.probeClient.newCall(req).execute().use {
                     val body = it.body
                     val n = if (body != null) {
                         try {
@@ -299,7 +300,7 @@ object TorrentRepository {
                             val got = stream.read(buf)
                             runCatching { stream.close() }
                             if (got > 0) got else 0
-                        } catch (e: Exception) { 0 }
+                        } catch (_: Exception) { 0 }
                     } else 0
                     Pair(it.code, n)
                 }
@@ -308,17 +309,11 @@ object TorrentRepository {
                     return@withContext true
                 }
             } catch (_: Exception) {}
-            Thread.sleep(2000)
+            delay(1500L)
         }
         false
     }
 
-    /**
-     * Проверка готовности: Range 0-1 → 200 OK (1-2 сек).
-     * НЕ качает реальные данные (это перегружает TorrServer).
-     * VLC сам буферизует после открытия (cache=60000).
-     * БЕЗ preload — preload дропает пиров.
-     */
     suspend fun waitReadyForDownload(
         hash: String,
         index: Int,
@@ -327,10 +322,6 @@ object TorrentRepository {
     ): Boolean = withContext(Dispatchers.IO) {
         val deadline = System.currentTimeMillis() + timeoutMs
         val url = "$BASE/stream?link=$hash&index=$index&play"
-        val probe = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
         var attempt = 0
         var lastStat = -1
         while (System.currentTimeMillis() < deadline) {
@@ -344,12 +335,12 @@ object TorrentRepository {
             }
             if (stat in 0..2) {
                 onProgress(attempt, 0L)
-                kotlinx.coroutines.delay(1500L)
+                delay(1200L)
                 continue
             }
             try {
                 val req = Request.Builder().url(url).header("Range", "bytes=0-65535").build()
-                val (code, bytesGot) = probe.newCall(req).execute().use { resp ->
+                val (code, bytesGot) = downloadProbeClient.newCall(req).execute().use { resp ->
                     val body = resp.body
                     val n = if (body != null) {
                         try {
@@ -377,7 +368,7 @@ object TorrentRepository {
                 onProgress(attempt, 0L)
                 android.util.Log.d("JecWeb", "waitDl.err attempt=$attempt: ${e.message}")
             }
-            kotlinx.coroutines.delay(2000L)
+            delay(1500L)
         }
         android.util.Log.w("JecWeb", "waitDl.TIMEOUT ${timeoutMs}ms after $attempt attempts")
         false
@@ -396,45 +387,35 @@ object TorrentRepository {
             attempts++
             try {
                 val req = Request.Builder().url(url).header("Range", "bytes=0-1").get().build()
-                val code = HttpClient.downloadClient.newCall(req).execute().use { it.code }
+                val code = HttpClient.probeClient.newCall(req).execute().use { it.code }
                 if (code in 200..299) {
                     onProgress("Готов")
                     return@withContext true
                 }
                 onProgress("HTTP $code (попытка $attempts)")
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 onProgress("Ожидание TorrServer... ($attempts)")
             }
-            Thread.sleep(2000)
+            delay(1500L)
         }
         false
     }
 
-    /** Ищет торрент в локальной базе (torrents.json) по hash из magnet. */
-    suspend fun posterInfoByHash(ctx: android.content.Context, hash: String): com.garickbox.jecwebgo.data.network.TorrentItem? =
+    /** O(1) поиск по кэшу hashes без перечитывания torrents.json с диска. */
+    suspend fun posterInfoByHash(ctx: android.content.Context, hash: String): TorrentItem? =
         withContext(Dispatchers.IO) {
             if (hash.isBlank()) return@withContext null
             try {
-                val all = com.garickbox.jecwebgo.data.network.DataRepository.loadCached(ctx)
-                val found = all.firstOrNull {
-                    com.garickbox.jecwebgo.util.MagnetUtil.hashOf(it.magnet).equals(hash, ignoreCase = true)
-                }
-                android.util.Log.d("JecWeb", "posterInfoByHash(${hash.take(8)}): ${if (found == null) "NOT_FOUND (10% fallback)" else "OK poster='${found.poster.take(30)}' descLen=${found.description.length}"}")
-                found
-            } catch (e: Exception) {
-                android.util.Log.e("JecWeb", "posterInfoByHash fail: ${e.message}")
+                DataRepository.findByHash(ctx, hash)
+            } catch (_: Exception) {
                 null
             }
         }
 
-    /** Анонс для 10% (нет в базе): случайный фильм с описанием.
-     *  Приоритет — TMDB (10k), fallback — rutor (5k). */
     suspend fun randomAnnouncement(ctx: android.content.Context): String = withContext(Dispatchers.IO) {
         try {
-            // 1. TMDB (10k фильмов, лучше описания)
             val tmdb = try {
-                com.garickbox.jecwebgo.data.network.TmdbCache.peek()
-                    ?: com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)
+                TmdbCache.peek() ?: TmdbCache.load(ctx)
             } catch (_: Exception) { null }
             if (tmdb != null) {
                 val tmdbMovies = tmdb.movies.filter {
@@ -444,19 +425,17 @@ object TorrentRepository {
                     val r = tmdbMovies.random()
                     val rating = if (r.rating > 0.0) " ★${"%.1f".format(r.rating)}" else ""
                     val year = if (r.year.isNotBlank()) " (${r.year})" else ""
-                    android.util.Log.d("JecWeb", "randomAnnouncement: TMDB ${r.title}")
                     return@withContext "🎬 А пока посмотрите:\n\n${r.title}$year$rating\n\n${r.overview}"
                 }
             }
-            // 2. Fallback — rutor (5k)
-            val all = com.garickbox.jecwebgo.data.network.DataRepository.loadCached(ctx)
+            val all = DataRepository.loadCached(ctx)
                 .filter { it.description.isNotBlank() && it.poster.isNotBlank() && it.title.isNotBlank() }
             if (all.isEmpty()) return@withContext "🎬 Подключение к торренту..."
             val r = all.random()
             val rating = if (r.rating > 0.0) " ★${"%.1f".format(r.rating)}" else ""
             val year = if (r.year.isNotBlank()) " (${r.year})" else ""
             "🎬 А пока посмотрите:\n\n${r.title}$year$rating\n\n${r.description}"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "🎬 Подключение к торренту..."
         }
     }

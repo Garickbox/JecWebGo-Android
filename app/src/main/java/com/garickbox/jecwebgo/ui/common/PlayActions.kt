@@ -81,7 +81,7 @@ object PlayActions {
                     android.util.Log.e("JecWeb", "preloadFile fail: ${e.message}")
                 }
             }
-            kotlinx.coroutines.delay(3000L)
+            TorrentRepository.waitReadyWarm(hash, idx, 3000L)
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Запускаем VLC...")
             openVlc(ctx, hash, idx, title, magnet, fname)
         }

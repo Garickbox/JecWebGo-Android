@@ -41,10 +41,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val t0 = System.currentTimeMillis()
                 _state.update { it.copy(loading = it.items.isEmpty()) }
                 val raw = DataRepository.load(getApplication())
-                val key = raw.size
-                android.util.Log.d("JecWeb", "HomeVM: raw=$key cache=${cachedGroups?.size} cachedKey=$cachedFromHash")
+                val key = raw.size * 31 + (raw.firstOrNull()?.magnet?.hashCode() ?: 0)
+                android.util.Log.d("JecWeb", "HomeVM: raw=${raw.size} cache=${cachedGroups?.size} cachedKey=$cachedFromHash")
                 val grouped = cachedGroups?.takeIf { cachedFromHash == key } ?: run {
-                    android.util.Log.d("JecWeb", "HomeVM: computing group() on Default for $key items")
+                    android.util.Log.d("JecWeb", "HomeVM: computing group() on Default for ${raw.size} items")
                     val g = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { group(raw) }
                     cachedGroups = g
                     cachedFromHash = key
@@ -55,7 +55,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     items = grouped, loading = false,
                     error = if (grouped.isEmpty()) "База пуста. Обновите данные." else null
                 )
-                updateDateFromMeta()
+                if (_state.value.lastUpdate.isBlank()) updateDateFromMeta(fetchRemote = true)
             } catch (e: Exception) {
                 android.util.Log.e("JecWeb", "HomeVM load fail: ${e.message}")
                 _state.value = _state.value.copy(loading = false, error = e.message)
@@ -77,12 +77,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val raw = DataRepository.refresh(getApplication())
                 val grouped = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { group(raw) }
                 cachedGroups = grouped
-                cachedFromHash = raw.size
+                cachedFromHash = raw.size * 31 + (raw.firstOrNull()?.magnet?.hashCode() ?: 0)
             _state.value = _state.value.copy(
                 items = grouped, refreshing = false,
                 error = if (grouped.isEmpty()) "Не удалось загрузить базу" else null
             )
-            updateDateFromMeta()
+            updateDateFromMeta(fetchRemote = true)
             } catch (e: Exception) {
                 android.util.Log.e("JecWeb", "HomeVM refresh fail: ${e.message}")
                 _state.value = _state.value.copy(refreshing = false, error = e.message)
@@ -92,20 +92,25 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun updateDateFromMeta() {
-        val meta = DataRepository.loadMeta(getApplication())
-        if (meta != null && meta.generated_at.isNotBlank()) {
-            try {
-                val instant = java.time.Instant.parse(meta.generated_at)
-                val local = instant.atZone(java.time.ZoneId.systemDefault())
-                val text = java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm").format(local)
-                _state.value = _state.value.copy(lastUpdate = text)
-                return
-            } catch (_: Exception) {}
+    private val dateFmt = java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm")
+
+    private suspend fun updateDateFromMeta(fetchRemote: Boolean = false) {
+        if (fetchRemote) {
+            val meta = DataRepository.loadMeta(getApplication())
+            if (meta != null && meta.generated_at.isNotBlank()) {
+                try {
+                    val instant = java.time.Instant.parse(meta.generated_at)
+                    val local = instant.atZone(java.time.ZoneId.systemDefault())
+                    _state.value = _state.value.copy(lastUpdate = dateFmt.format(local))
+                    return
+                } catch (_: Exception) {}
+            }
         }
         val age = DataRepository.cacheAge(getApplication())
-        val fmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
-        val text = if (age < Long.MAX_VALUE / 2) fmt.format(Date(System.currentTimeMillis() - age)) else "—"
+        val text = if (age < Long.MAX_VALUE / 2) {
+            val inst = java.time.Instant.ofEpochMilli(System.currentTimeMillis() - age)
+            dateFmt.format(inst.atZone(java.time.ZoneId.systemDefault()))
+        } else "—"
         _state.value = _state.value.copy(lastUpdate = text)
     }
 

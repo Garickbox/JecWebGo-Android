@@ -41,7 +41,9 @@ fun AboutScreen(
         try {
             val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             version = pi.versionName ?: "?"
-            dbCount = DataRepository.loadCached(ctx).size
+            dbCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                DataRepository.loadCached(ctx).size
+            }
         } catch (_: Exception) {}
     }
 

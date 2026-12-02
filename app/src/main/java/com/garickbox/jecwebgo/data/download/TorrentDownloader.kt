@@ -16,18 +16,15 @@ import kotlin.math.min
 @RequiresApi(Build.VERSION_CODES.Q)
 object TorrentDownloader {
     private const val CHUNK_MIN = 64L * 1024L        // 64 KB — порог готовности TorrServer
-    private const val CHUNK_MAX = 512L * 1024L       // 512 KB — целевой размер
-    private const val IO_BUFFER = 64 * 1024          // 64 KB RAM
+    private const val CHUNK_MAX = 2L * 1024L * 1024L // 2 MB — целевой размер (в 4 раза меньше HTTP round-trips)
+    private const val IO_BUFFER = 128 * 1024         // 128 KB RAM
     private const val MAX_ATTEMPTS = 5
     private const val EMPTY_SHRINK = 2               // consecutive empty → shrink chunk
     private const val EMPTY_ABORT = 10               // consecutive empty → abort
 
-    /** Отдельный client с readTimeout=60s — если TorrServer висит, не ждём 120s */
+    /** Общий pool & dispatcher, но readTimeout=60s чтобы не висеть 120s */
     private val chunkClient: okhttp3.OkHttpClient by lazy {
-        okhttp3.OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        com.garickbox.jecwebgo.data.network.HttpClient.newDerivedClient(connectSec = 15, readSec = 60)
     }
 
     private data class ChunkResult(
@@ -206,12 +203,14 @@ object TorrentDownloader {
         isCancelled: () -> Boolean
     ): Long {
         val buf = ByteArray(IO_BUFFER)
+        val bb = ByteBuffer.wrap(buf)
         var pos = startPos
         var written = 0L
         while (!isCancelled()) {
             val n = input.read(buf)
             if (n <= 0) break
-            val bb = ByteBuffer.wrap(buf, 0, n)
+            bb.clear()
+            bb.limit(n)
             while (bb.hasRemaining()) {
                 val w = channel.write(bb, pos)
                 if (w < 0) throw RuntimeException("channel.write -1")

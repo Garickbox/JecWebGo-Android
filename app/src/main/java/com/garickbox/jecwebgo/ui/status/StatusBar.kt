@@ -32,23 +32,35 @@ fun StatusBar() {
 
     LaunchedEffect(Unit) {
         while (true) {
-            tsAlive = withContext(Dispatchers.IO) { TorrentRepository.isAlive() }
-            jacAlive = withContext(Dispatchers.IO) {
-                runCatching {
-                    HttpClient.get("https://jac.red/api/v1.0/torrents?search=a").isNotBlank()
-                }.getOrDefault(false)
-            }
-            posterAlive = withContext(Dispatchers.IO) {
-                runCatching {
-                    val req = Request.Builder().url("https://raw.githubusercontent.com/Garickbox/JecWebGo-Android/data/torrents.json").head().build()
-                    HttpClient.client.newCall(req).execute().use { it.code in 200..299 }
-                }.getOrDefault(false)
-            }
-            baseAgeHours = withContext(Dispatchers.IO) {
-                try {
-                    val ms = com.garickbox.jecwebgo.data.network.DataRepository.cacheAge(ctx)
-                    if (ms == Long.MAX_VALUE) null else ms / (1000L * 60 * 60)
-                } catch (_: Exception) { null }
+            kotlinx.coroutines.coroutineScope {
+                val tsDef = kotlinx.coroutines.async(Dispatchers.IO) { TorrentRepository.isAlive() }
+                val jacDef = kotlinx.coroutines.async(Dispatchers.IO) {
+                    runCatching {
+                        val req = Request.Builder()
+                            .url("https://jac.red/api/v1.0/torrents?search=jecwebprobe99")
+                            .build()
+                        HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+                    }.getOrDefault(false)
+                }
+                val posterDef = kotlinx.coroutines.async(Dispatchers.IO) {
+                    runCatching {
+                        val req = Request.Builder()
+                            .url("https://raw.githubusercontent.com/Garickbox/JecWebGo-Android/data/torrents.json")
+                            .head()
+                            .build()
+                        HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+                    }.getOrDefault(false)
+                }
+                val ageDef = kotlinx.coroutines.async(Dispatchers.IO) {
+                    try {
+                        val ms = com.garickbox.jecwebgo.data.network.DataRepository.cacheAge(ctx)
+                        if (ms == Long.MAX_VALUE) null else ms / (1000L * 60 * 60)
+                    } catch (_: Exception) { null }
+                }
+                tsAlive = tsDef.await()
+                jacAlive = jacDef.await()
+                posterAlive = posterDef.await()
+                baseAgeHours = ageDef.await()
             }
             delay(30_000)
         }

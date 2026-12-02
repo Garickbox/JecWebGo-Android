@@ -3,15 +3,18 @@ package com.garickbox.jecwebgo.data.network
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import okhttp3.Request
+import java.io.BufferedInputStream
 import java.io.File
-import java.util.concurrent.TimeUnit
+import java.io.FileInputStream
 
 @Serializable
 data class TmdbGenre(val id: Int, val name: String, val emoji: String = "")
@@ -153,58 +156,69 @@ object TmdbRepository {
     private const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     private const val MIN_MOVIES = 9000
 
-    private val client = okhttp3.OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
-        .build()
+    private val client = HttpClient.newDerivedClient(connectSec = 20, readSec = 90)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private fun file(ctx: Context) = File(ctx.filesDir, FNAME)
 
+    @OptIn(ExperimentalSerializationApi::class)
     fun loadCached(ctx: Context): TmdbData? = try {
         val f = file(ctx)
-        if (!f.exists()) null else json.decodeFromString<TmdbData>(f.readText())
-    } catch (e: Exception) { null }
+        if (!f.exists()) null
+        else BufferedInputStream(FileInputStream(f), 65536).use {
+            json.decodeFromStream<TmdbData>(it)
+        }
+    } catch (_: Exception) { null }
 
     fun cacheAge(ctx: Context): Long {
         val f = file(ctx)
         return if (f.exists()) System.currentTimeMillis() - f.lastModified() else Long.MAX_VALUE
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     suspend fun refresh(
         ctx: Context,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): TmdbData? = withContext(Dispatchers.IO) {
+        val target = file(ctx)
+        val tmp = File(ctx.filesDir, "$FNAME.tmp")
         try {
-            // OkHttp САМ добавит Accept-Encoding: gzip и САМ распакует byteStream().
-            // Ручной header ломал авто-распаковку → отдавало сжатые байты.
             val req = Request.Builder().url(URL).build()
-            val body = client.newCall(req).execute().use { r ->
+            val downloaded = client.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@withContext loadCached(ctx)
-                // contentLength() = -1 для gzip (OkHttp не знает распакованный размер)
                 val total = r.body?.contentLength() ?: -1L
                 val encoding = r.header("Content-Encoding") ?: "none"
                 android.util.Log.d("JecWeb", "Tmdb refresh: contentLength=$total enc=$encoding")
                 val stream = r.body?.byteStream() ?: return@withContext loadCached(ctx)
-                val bos = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(65536)
                 var read = 0L
-                while (true) {
-                    val n = stream.read(buf)
-                    if (n <= 0) break
-                    bos.write(buf, 0, n)
-                    read += n
-                    // total может быть -1 (gzip) → показываем только "скачано"
-                    onProgress(read, if (total > 0) total else 0L)
+                tmp.outputStream().buffered(65536).use { out ->
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        read += n
+                        onProgress(read, if (total > 0) total else 0L)
+                    }
                 }
-                bos.toByteArray().toString(Charsets.UTF_8)
+                read
             }
-            if (body.length < 100) return@withContext loadCached(ctx)
-            val data = json.decodeFromString<TmdbData>(body)
-            file(ctx).writeText(body)
+            if (downloaded < 100L) {
+                tmp.delete()
+                return@withContext loadCached(ctx)
+            }
+            val data = BufferedInputStream(FileInputStream(tmp), 65536).use {
+                json.decodeFromStream<TmdbData>(it)
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
             android.util.Log.d("JecWeb", "Tmdb refresh OK: ${data.movies.size} movies, ${data.top_actors.size} actors")
             data
         } catch (e: Exception) {
+            runCatching { tmp.delete() }
             android.util.Log.e("JecWeb", "Tmdb refresh fail: ${e.message}")
             loadCached(ctx)
         }
@@ -242,7 +256,7 @@ object TmdbRepository {
             if (posterPath.isBlank()) return@withContext null
             val tmdbUrl = "https://image.tmdb.org/t/p/w342$posterPath"
             "$WORKER_BASE/img?url=" + java.net.URLEncoder.encode(tmdbUrl, "UTF-8")
-        } catch (e: Exception) { null }
+        } catch (_: Exception) { null }
     }
 
     data class TmdbSearchInfo(val posterUrl: String, val overview: String)
@@ -267,7 +281,7 @@ object TmdbRepository {
             val tmdbUrl = if (posterPath.isBlank()) "" else "https://image.tmdb.org/t/p/w342$posterPath"
             val posterWorkerUrl = if (tmdbUrl.isBlank()) "" else "$WORKER_BASE/img?url=" + java.net.URLEncoder.encode(tmdbUrl, "UTF-8")
             TmdbSearchInfo(posterWorkerUrl, overview)
-        } catch (e: Exception) { null }
+        } catch (_: Exception) { null }
     }
 
     fun posterUrl(movie: TmdbMovie): String =

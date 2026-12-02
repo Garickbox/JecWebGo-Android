@@ -137,7 +137,7 @@ private fun GroupCard(g: GroupedTorrent, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable { onClick() }, shape = RoundedCornerShape(10.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             val url = remember(g.poster) { posterUrl(g.poster) }
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+            Box(Modifier.fillMaxSize(),
                 Alignment.Center) { Text("🎬", fontSize = 32.sp) }
             if (url.isNotBlank()) {
                 val ctx2 = LocalContext.current
@@ -150,7 +150,7 @@ private fun GroupCard(g: GroupedTorrent, onClick: () -> Unit) {
                 }
                 AsyncImage(
                     model = req, contentDescription = g.cleanTitle,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
             }
@@ -377,8 +377,10 @@ private fun extractVoice(title: String): String {
     }
 }
 
+private val QUALITY_REGEX = Regex("""(2160p|1080p|720p|480p|WEB-?DL|WEB-?Rip|BDRip|HDRip|HDTV|BluRay|4K|UHD|HEVC|AVC)""", RegexOption.IGNORE_CASE)
+
 private fun extractQuality(title: String): String {
-    val m = Regex("""(2160p|1080p|720p|480p|WEB-?DL|WEB-?Rip|BDRip|HDRip|HDTV|BluRay|4K|UHD|HEVC|AVC)""", RegexOption.IGNORE_CASE).findAll(title)
+    val m = QUALITY_REGEX.findAll(title)
         .map { it.value.uppercase() }.take(2).toList()
     return m.joinToString(" ")
 }

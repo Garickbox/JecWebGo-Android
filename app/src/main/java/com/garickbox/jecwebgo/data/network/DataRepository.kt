@@ -1,22 +1,25 @@
 package com.garickbox.jecwebgo.data.network
 
 import android.content.Context
+import com.garickbox.jecwebgo.util.MagnetUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.File
-import java.util.concurrent.TimeUnit
-
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromStream
+import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.util.concurrent.TimeUnit
 
 object DoubleOrEmptySerializer : KSerializer<Double> {
     override val descriptor = PrimitiveSerialDescriptor("DoubleOrEmpty", PrimitiveKind.DOUBLE)
@@ -60,7 +63,7 @@ object DataRepository {
     private const val FNAME = "torrents.json"
     private const val MAX_AGE_MS = 60L * 60 * 1000  // 1 час
 
-    private val client = OkHttpClient.Builder()
+    private val client = HttpClient.client.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
@@ -73,16 +76,49 @@ object DataRepository {
             } else resp
         }
         .build()
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val cacheLock = Any()
+    @Volatile private var memCache: List<TorrentItem>? = null
+    @Volatile private var hashIndex: Map<String, TorrentItem>? = null
 
     private fun file(ctx: Context) = File(ctx.filesDir, FNAME)
 
+    private fun updateMemoryCache(items: List<TorrentItem>) {
+        val map = HashMap<String, TorrentItem>(items.size * 2)
+        for (it in items) {
+            val h = MagnetUtil.hashOf(it.magnet)
+            if (h.isNotEmpty() && h !in map) map[h] = it
+        }
+        memCache = items
+        hashIndex = map
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
     fun loadCached(ctx: Context): List<TorrentItem> {
-        return try {
-            val f = file(ctx)
-            if (!f.exists()) emptyList()
-            else json.decodeFromString<List<TorrentItem>>(f.readText())
-        } catch (e: Exception) { emptyList() }
+        memCache?.let { return it }
+        synchronized(cacheLock) {
+            memCache?.let { return it }
+            return try {
+                val f = file(ctx)
+                if (!f.exists()) emptyList()
+                else {
+                    val parsed = BufferedInputStream(FileInputStream(f), 65536).use {
+                        json.decodeFromStream<List<TorrentItem>>(it)
+                    }
+                    updateMemoryCache(parsed)
+                    parsed
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    fun findByHash(ctx: Context, hash: String): TorrentItem? {
+        if (hash.isBlank()) return null
+        if (hashIndex == null) loadCached(ctx)
+        return hashIndex?.get(hash.lowercase())
     }
 
     fun cacheAge(ctx: Context): Long {
@@ -98,21 +134,39 @@ object DataRepository {
                 r.body?.string().orEmpty()
             }
             if (text.length < 10) null else json.decodeFromString<MetaInfo>(text)
-        } catch (e: Exception) { null }
+        } catch (_: Exception) { null }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     suspend fun refresh(ctx: Context): List<TorrentItem> = withContext(Dispatchers.IO) {
+        val target = file(ctx)
+        val tmp = File(ctx.filesDir, "$FNAME.tmp")
         try {
             val req = Request.Builder().url(URL).build()
-            val body = client.newCall(req).execute().use { r ->
+            val okDownload = client.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return@withContext loadCached(ctx)
-                r.body?.string().orEmpty()
+                val stream = r.body?.byteStream() ?: return@withContext loadCached(ctx)
+                tmp.outputStream().buffered(65536).use { out ->
+                    stream.copyTo(out, 65536)
+                }
+                tmp.length() >= 100L
             }
-            if (body.length < 100) return@withContext loadCached(ctx)
-            val items = json.decodeFromString<List<TorrentItem>>(body)
-            file(ctx).writeText(body)
+            if (!okDownload) {
+                tmp.delete()
+                return@withContext loadCached(ctx)
+            }
+            val items = BufferedInputStream(FileInputStream(tmp), 65536).use {
+                json.decodeFromStream<List<TorrentItem>>(it)
+            }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            synchronized(cacheLock) { updateMemoryCache(items) }
             items
-        } catch (e: Exception) {
+        } catch (_: Exception) {
+            runCatching { tmp.delete() }
             loadCached(ctx)
         }
     }

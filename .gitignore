@@ -26,5 +26,6 @@ local.properties
 *.log
 .DS_Store
 
+# Local LLM weights
 *.gguf
 Modelfile

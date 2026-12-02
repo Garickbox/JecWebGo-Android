@@ -65,41 +65,25 @@ fun SearchScreen(
     var downloadFor by remember { mutableStateOf<SearchItem?>(null) }
     val onPlayPhone: (SearchItem) -> Unit = { item ->
         scope.launch {
-            val hash = com.garickbox.jecwebgo.util.MagnetUtil.hashOf(item.magnet)
-            val fromBase = try { com.garickbox.jecwebgo.domain.TorrentRepository.posterInfoByHash(ctx, hash) } catch (_: Exception) { null }
-            // TMDB локальный поиск по title (10k база) — приоритет над случайным анонсом
-            // Нормализация: только буквы+цифры (убираем пунктуацию, скобки, ":" и т.д.)
-            fun norm(s: String) = s.lowercase().replace(Regex("[^а-яёa-z0-9]"), "")
-            val cleanT = com.garickbox.jecwebgo.util.TitleUtil.cleanTitle(item.title).trim()
-            val normT = norm(cleanT)
-            val candidates = mutableListOf(normT)
-            if (cleanT.contains(":")) candidates.add(norm(cleanT.substringBefore(":")))
-            if (cleanT.contains(" - ")) candidates.add(norm(cleanT.substringBefore(" - ")))
-            val tmdb = com.garickbox.jecwebgo.data.network.TmdbCache.peek()
-                ?: com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)
-            val tmdbMatch = try {
-                tmdb?.movies?.firstOrNull { m ->
-                    val nmT = norm(com.garickbox.jecwebgo.util.TitleUtil.cleanTitle(m.title))
-                    val nmO = norm(m.original_title)
-                    // ТОЛЬКО exact — никаких contains/startsWith (Интерны != Интерн)
-                    candidates.any { c -> c.isNotBlank() && (nmT == c || nmO == c) }
-                }
-            } catch (_: Exception) { null }
-            val tmdbPoster = tmdbMatch?.let {
-                if (it.poster_file.isNotBlank())
-                    "https://cdn.jsdelivr.net/gh/Garickbox/JecWebGo-Android@data/posters_tmdb/${it.poster_file}"
-                else ""
-            } ?: ""
-            val tmdbDesc = tmdbMatch?.overview?.takeIf { it.isNotBlank() } ?: ""
-            val p = fromBase?.poster?.takeIf { it.isNotBlank() }
-                ?: tmdbPoster.takeIf { it.isNotBlank() }
-                ?: ""
-            // НЕ показываем randomAnnouncement — это ЧУЖОЙ фильм, пользователь путается.
-            // Если описание не нашли — пусто (LoadingView покажет только title).
-            val d = fromBase?.description?.takeIf { it.isNotBlank() }
-                ?: tmdbDesc.takeIf { it.isNotBlank() }
-                ?: ""
-            android.util.Log.d("JecWeb", "onPlayPhone: hash=${hash.take(8)} base=${fromBase != null} tmdb=${tmdbMatch != null} poster=$p descLen=${d.length}")
+            val (p, d) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val hash = com.garickbox.jecwebgo.util.MagnetUtil.hashOf(item.magnet)
+                val fromBase = try { com.garickbox.jecwebgo.domain.TorrentRepository.posterInfoByHash(ctx, hash) } catch (_: Exception) { null }
+                val tmdbMatch = try { com.garickbox.jecwebgo.data.network.TmdbCache.findByTitle(item.title) } catch (_: Exception) { null }
+                val tmdbPoster = tmdbMatch?.let {
+                    if (it.poster_file.isNotBlank())
+                        "https://cdn.jsdelivr.net/gh/Garickbox/JecWebGo-Android@data/posters_tmdb/${it.poster_file}"
+                    else ""
+                } ?: ""
+                val tmdbDesc = tmdbMatch?.overview?.takeIf { it.isNotBlank() } ?: ""
+                val poster = fromBase?.poster?.takeIf { it.isNotBlank() }
+                    ?: tmdbPoster.takeIf { it.isNotBlank() }
+                    ?: ""
+                val desc = fromBase?.description?.takeIf { it.isNotBlank() }
+                    ?: tmdbDesc.takeIf { it.isNotBlank() }
+                    ?: ""
+                android.util.Log.d("JecWeb", "onPlayPhone: hash=${hash.take(8)} base=${fromBase != null} tmdb=${tmdbMatch != null} poster=$poster descLen=${desc.length}")
+                poster to desc
+            }
             PlayActions.playPhone(ctx, scope, item.magnet, item.title, p, d)
         }
     }
@@ -143,7 +127,7 @@ fun SearchScreen(
                 s.query.isBlank() && s.items.isEmpty() -> GenreGrid(
                     onGenreClick = { g ->
                         sheetReq = SheetReq(g.name, g.emoji) {
-                            com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)?.byGenre(g.id) ?: emptyList()
+                            com.garickbox.jecwebgo.data.network.TmdbCache.byGenre(ctx, g.id)
                         }
                     },
                     onCategoryClick = { c ->
@@ -153,7 +137,7 @@ fun SearchScreen(
                     },
                     onActorClick = { actor ->
                         sheetReq = SheetReq(actor.name, "🎭") {
-                            com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)?.byActorId(actor.id) ?: emptyList()
+                            com.garickbox.jecwebgo.data.network.TmdbCache.byActorId(ctx, actor.id)
                         }
                     }
                 )
@@ -185,7 +169,7 @@ fun SearchScreen(
                     // Переключаем Sheet на фильмографию актёра
                     // (detailsMovie внутри GenreMoviesSheet сбросится через remember(title))
                     sheetReq = SheetReq(personName, "🎭") {
-                        com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)?.byActorId(personId) ?: emptyList()
+                        com.garickbox.jecwebgo.data.network.TmdbCache.byActorId(ctx, personId)
                     }
                 }
             )
