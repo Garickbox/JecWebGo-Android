@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +27,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -33,10 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.admin.TouchBlockerService
 import com.garickbox.jecwebgo.domain.TorrentFile
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlinx.coroutines.delay
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun BoxScope.PlayerControlsOverlay(
     currentTitle: String,
@@ -53,6 +59,7 @@ internal fun BoxScope.PlayerControlsOverlay(
     currentIdx: Int,
     mediaPlayer: MediaPlayer,
     vlcView: VLCVideoLayout,
+    isTv: Boolean = false,
     onBack: () -> Unit,
     onPlaybackRateChange: (Float) -> Unit,
     onOpenSpeedMenu: () -> Unit,
@@ -67,6 +74,10 @@ internal fun BoxScope.PlayerControlsOverlay(
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    val playFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (isTv) runCatching { playFocusRequester.requestFocus() }
+    }
 
     Row(
         Modifier.fillMaxWidth().align(Alignment.TopCenter)
@@ -74,7 +85,10 @@ internal fun BoxScope.PlayerControlsOverlay(
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f)
+        ) {
             Icon(Icons.Filled.ArrowBack, contentDescription = "Назад", tint = Color.White)
         }
         Text(
@@ -84,29 +98,29 @@ internal fun BoxScope.PlayerControlsOverlay(
         )
         Box(
             modifier = Modifier
-                .pointerInput(playbackRate) {
-                    detectTapGestures(
-                        onTap = {
-                            val nextRate = when (playbackRate) {
-                                1.0f -> 1.25f
-                                1.25f -> 1.5f
-                                1.5f -> 2.0f
-                                2.0f -> 0.75f
-                                else -> 1.0f
-                            }
-                            onPlaybackRateChange(nextRate)
-                            mediaPlayer.rate = nextRate
-                            android.util.Log.d("JecWeb", "VLC rate set=${nextRate}x get=${mediaPlayer.rate}")
-                        },
-                        onLongPress = { onOpenSpeedMenu() }
-                    )
-                }
+                .tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                .combinedClickable(
+                    onClick = {
+                        val nextRate = when (playbackRate) {
+                            1.0f -> 1.25f
+                            1.25f -> 1.5f
+                            1.5f -> 2.0f
+                            2.0f -> 0.75f
+                            else -> 1.0f
+                        }
+                        onPlaybackRateChange(nextRate)
+                        mediaPlayer.rate = nextRate
+                        android.util.Log.d("JecWeb", "VLC rate set=${nextRate}x get=${mediaPlayer.rate}")
+                    },
+                    onLongClick = { onOpenSpeedMenu() }
+                )
                 .padding(horizontal = 8.dp, vertical = 12.dp)
         ) {
             Text("${playbackRate}x", color = Color.White, fontSize = 13.sp)
         }
         TextButton(
             onClick = onOpenSleepMenu,
+            modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f),
             contentPadding = PaddingValues(horizontal = 6.dp)
         ) {
             val txt = if (sleepTimerEndMs > 0L) {
@@ -119,17 +133,16 @@ internal fun BoxScope.PlayerControlsOverlay(
         val aspectLabelsTop = listOf("Auto", "16:9", "4:3", "1:1", "21:9")
         Box(
             modifier = Modifier
-                .pointerInput(aspectIndex) {
-                    detectTapGestures(
-                        onTap = {
-                            val nextIdx = (aspectIndex + 1) % aspectLabelsTop.size
-                            onAspectIndexChange(nextIdx)
-                            val newAspect = if (nextIdx == 0) null else aspectLabelsTop[nextIdx]
-                            applyVlcAspectRatio(mediaPlayer, vlcView, newAspect)
-                        },
-                        onLongPress = { onOpenAspectMenu() }
-                    )
-                }
+                .tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                .combinedClickable(
+                    onClick = {
+                        val nextIdx = (aspectIndex + 1) % aspectLabelsTop.size
+                        onAspectIndexChange(nextIdx)
+                        val newAspect = if (nextIdx == 0) null else aspectLabelsTop[nextIdx]
+                        applyVlcAspectRatio(mediaPlayer, vlcView, newAspect)
+                    },
+                    onLongClick = { onOpenAspectMenu() }
+                )
                 .padding(horizontal = 8.dp, vertical = 12.dp)
         ) {
             Text(aspectLabelsTop[aspectIndex], color = Color.White, fontSize = 12.sp)
@@ -138,8 +151,12 @@ internal fun BoxScope.PlayerControlsOverlay(
 
     IconButton(
         onClick = { if (isPlaying) mediaPlayer.pause() else mediaPlayer.play() },
-        modifier = Modifier.align(Alignment.Center).size(72.dp)
+        modifier = Modifier
+            .align(Alignment.Center)
+            .size(72.dp)
             .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+            .focusRequester(playFocusRequester)
+            .tvFocusable(cornerRadius = 36.dp, borderWidth = 3.dp, scaleOnFocus = 1.06f)
     ) {
         Icon(
             if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -183,32 +200,33 @@ internal fun BoxScope.PlayerControlsOverlay(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val btnFocusMod = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
             if (showPrev) {
-                IconButton(onClick = onPrevSeries) {
+                IconButton(onClick = onPrevSeries, modifier = btnFocusMod) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "Предыдущая", tint = Color.White)
                 }
             }
-            IconButton(onClick = { mediaPlayer.time = (mediaPlayer.time - 10000).coerceAtLeast(0) }) {
+            IconButton(onClick = { mediaPlayer.time = (mediaPlayer.time - 10000).coerceAtLeast(0) }, modifier = btnFocusMod) {
                 Icon(Icons.Filled.Replay10, contentDescription = "-10с", tint = Color.White)
             }
             if (audioTracksCount > 1) {
-                IconButton(onClick = onOpenAudio) {
+                IconButton(onClick = onOpenAudio, modifier = btnFocusMod) {
                     Icon(Icons.Filled.Audiotrack, contentDescription = "Аудио", tint = Color.White)
                 }
             }
             if (subTracksCount > 0) {
-                IconButton(onClick = onOpenSubs) {
+                IconButton(onClick = onOpenSubs, modifier = btnFocusMod) {
                     Icon(Icons.Filled.Subtitles, contentDescription = "Субтитры", tint = Color.White)
                 }
             }
-            IconButton(onClick = onOpenSeries) {
+            IconButton(onClick = onOpenSeries, modifier = btnFocusMod) {
                 Icon(Icons.Filled.VideoLibrary, contentDescription = "Серии", tint = Color.White)
             }
-            IconButton(onClick = { mediaPlayer.time = mediaPlayer.time + 10000 }) {
+            IconButton(onClick = { mediaPlayer.time = mediaPlayer.time + 10000 }, modifier = btnFocusMod) {
                 Icon(Icons.Filled.Forward10, contentDescription = "+10с", tint = Color.White)
             }
             if (showNext) {
-                IconButton(onClick = onNextSeries) {
+                IconButton(onClick = onNextSeries, modifier = btnFocusMod) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "Следующая", tint = Color.White)
                 }
             }

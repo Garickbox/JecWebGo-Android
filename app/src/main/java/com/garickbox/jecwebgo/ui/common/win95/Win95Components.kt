@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.theme.Win95Colors
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.drawBehind
@@ -41,6 +42,14 @@ fun Win95Button(
             .background(Win95Colors.Face)
             .win95Bevel(raised = effectiveRaised, thickness = 2.dp)
             .clip(RoundedCornerShape(0.dp))
+            .tvFocusable(
+                focusedBorderColor = Win95Colors.Navy,
+                cornerRadius = 0.dp,
+                borderWidth = 2.dp,
+                liteMode = true,
+                scaleOnFocus = 1f,
+                enabled = enabled
+            )
             .then(
                 if (enabled) {
                     Modifier.androidxClickable(interaction) { onClick() }
@@ -81,9 +90,16 @@ fun Win95Checkbox(
 ) {
     Box(
         modifier = modifier
-            .size(13.dp)
+            .size(15.dp)
             .background(Win95Colors.White)
             .win95Bevel(raised = false, thickness = 1.dp)
+            .tvFocusable(
+                focusedBorderColor = Win95Colors.Navy,
+                cornerRadius = 0.dp,
+                borderWidth = 2.dp,
+                liteMode = true,
+                scaleOnFocus = 1f
+            )
             .androidxClickable(remember { MutableInteractionSource() }) { onToggle() },
         contentAlignment = Alignment.Center
     ) {
@@ -210,6 +226,13 @@ fun Win95SectionHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
+            .tvFocusable(
+                focusedBorderColor = Win95Colors.Navy,
+                cornerRadius = 0.dp,
+                borderWidth = 2.dp,
+                liteMode = true,
+                scaleOnFocus = 1f
+            )
             .androidxClickable(remember { MutableInteractionSource() }) { onClick() }
             .padding(vertical = 3.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically

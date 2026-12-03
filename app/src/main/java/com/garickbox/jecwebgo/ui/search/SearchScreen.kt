@@ -18,6 +18,8 @@ import com.garickbox.jecwebgo.data.network.TmdbGenre
 import com.garickbox.jecwebgo.data.network.TmdbCategory
 import com.garickbox.jecwebgo.data.network.TmdbMovie
 import com.garickbox.jecwebgo.ui.common.DownloadFromMagnetFlow
+import com.garickbox.jecwebgo.ui.common.tvFocusable
+import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
@@ -63,6 +65,7 @@ fun SearchScreen(
     )
     var sheetReq by remember { mutableStateOf<SheetReq?>(null) }
     var downloadFor by remember { mutableStateOf<SearchItem?>(null) }
+    var castFor by remember { mutableStateOf<SearchItem?>(null) }
     val onPlayPhone: (SearchItem) -> Unit = { item ->
         scope.launch {
             val (p, d) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -102,6 +105,13 @@ fun SearchScreen(
             onDismiss = { downloadFor = null }
         )
     }
+    castFor?.let { item ->
+        TvCastDialog(
+            magnet = item.magnet,
+            title = item.title,
+            onDismiss = { castFor = null }
+        )
+    }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(top = 4.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)) {
@@ -114,7 +124,10 @@ fun SearchScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { vm.search(); keyboard?.hide() }),
             trailingIcon = {
-                IconButton(onClick = { vm.search(); keyboard?.hide() }) { Icon(Icons.Filled.Search, "search") }
+                IconButton(
+                    onClick = { vm.search(); keyboard?.hide() },
+                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f)
+                ) { Icon(Icons.Filled.Search, "search") }
             },
             shape = RoundedCornerShape(12.dp)
         )
@@ -145,14 +158,19 @@ fun SearchScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 72.dp)
                 ) {
-                    itemsIndexed(s.items, key = { idx, item -> "${item.magnet}_$idx" }) { _, item -> SearchCard(item, onPlayPhone, onDownload, onBookmark) }
+                    itemsIndexed(s.items, key = { idx, item -> "${item.magnet}_$idx" }) { _, item ->
+                        SearchCard(item, onPlayPhone, onDownload, onBookmark) { castFor = item }
+                    }
                 }
             }
         }
     }
         FloatingActionButton(
             onClick = { showAi = true },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .tvFocusable(cornerRadius = 16.dp, scaleOnFocus = 1.05f)
         ) { Text("🤖", fontSize = 20.sp) }
         if (showAi) AiSheet(
             onDismiss = { showAi = false },
@@ -178,7 +196,13 @@ fun SearchScreen(
 }
 
 @Composable
-fun SearchCard(item: SearchItem, onPlayPhone: (SearchItem) -> Unit, onDownload: (SearchItem) -> Unit, onBookmark: (SearchItem) -> Unit) {
+fun SearchCard(
+    item: SearchItem,
+    onPlayPhone: (SearchItem) -> Unit,
+    onDownload: (SearchItem) -> Unit,
+    onBookmark: (SearchItem) -> Unit,
+    onCastTv: (SearchItem) -> Unit = {}
+) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
@@ -199,10 +223,27 @@ fun SearchCard(item: SearchItem, onPlayPhone: (SearchItem) -> Unit, onDownload: 
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(onClick = { onPlayPhone(item) }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(0.dp)) { Text("▶", fontSize = 16.sp, maxLines = 1) }
-                Button(onClick = { onDownload(item) }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)) { Text("⬇", fontSize = 16.sp, maxLines = 1) }
-                OutlinedButton(onClick = { onBookmark(item) }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(0.dp)) { Text("🔖", fontSize = 16.sp, maxLines = 1) }
+                Button(
+                    onClick = { onPlayPhone(item) },
+                    modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f),
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("▶", fontSize = 16.sp, maxLines = 1) }
+                Button(
+                    onClick = { onDownload(item) },
+                    modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f),
+                    contentPadding = PaddingValues(0.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
+                ) { Text("⬇", fontSize = 16.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = { onCastTv(item) },
+                    modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f),
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("📺", fontSize = 16.sp, maxLines = 1) }
+                OutlinedButton(
+                    onClick = { onBookmark(item) },
+                    modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f),
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("🔖", fontSize = 16.sp, maxLines = 1) }
             }
         }
     }

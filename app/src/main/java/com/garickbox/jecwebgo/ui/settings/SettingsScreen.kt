@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.data.store.SettingsStore
+import com.garickbox.jecwebgo.ui.common.TvSupport
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.common.win95.Win95Button
 import com.garickbox.jecwebgo.ui.common.win95.Win95Checkbox
 import com.garickbox.jecwebgo.ui.common.win95.Win95Radio
@@ -33,6 +35,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit = {},
+    onSettingsChanged: () -> Unit = {},
     bottomBarHeight: Dp = 0.dp
 ) {
     val ctx = LocalContext.current
@@ -40,6 +43,8 @@ fun SettingsScreen(
     var s by remember { mutableStateOf(SettingsStore.load(ctx)) }
     var historyLimitText by remember { mutableStateOf(s.history_limit.toString()) }
     var playLogLimitText by remember { mutableStateOf(s.play_log_limit.toString()) }
+    var tvIpText by remember { mutableStateOf(s.tv_ip) }
+    val localIp = remember { TvSupport.localLanIp() }
     var dbCount by remember { mutableIntStateOf(0) }
     var dbLastUpdate by remember { mutableStateOf("—") }
     var dbRefreshing by remember { mutableStateOf(false) }
@@ -228,6 +233,110 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingSection("📺 Android TV") {
+                    SettingLabel("Режим интерфейса")
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        listOf(
+                            Triple("auto", "Auto", "по устройству"),
+                            Triple("tv", "ТВ", "боковая панель"),
+                            Triple("phone", "Телефон", "нижнее меню")
+                        ).forEach { (id, label, hint) ->
+                            val selected = s.tv_ui_mode == id
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .background(if (selected) Win95Colors.FaceDark else Win95Colors.Face)
+                                    .then(if (selected) Modifier.win95Bevel(raised = false, thickness = 2.dp) else Modifier.win95Bevel(raised = true, thickness = 2.dp))
+                                    .tvFocusable(
+                                        focusedBorderColor = Win95Colors.Navy,
+                                        cornerRadius = 0.dp,
+                                        borderWidth = 2.dp,
+                                        liteMode = true,
+                                        scaleOnFocus = 1f
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { s = s.copy(tv_ui_mode = id) }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Win95Radio(selected = selected, onSelect = { s = s.copy(tv_ui_mode = id) })
+                                Spacer(Modifier.width(4.dp))
+                                Column {
+                                    Text(
+                                        label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = Win95Colors.Text
+                                    )
+                                    Text(
+                                        hint,
+                                        fontSize = 8.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = Win95Colors.TextDim
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    SettingRow {
+                        Box(Modifier.width(140.dp)) {
+                            SettingLabel("Отступ края (Overscan)")
+                        }
+                        Win95Button(
+                            onClick = { s = s.copy(tv_overscan_pct = (s.tv_overscan_pct - 1).coerceIn(0, 6)) },
+                            modifier = Modifier.width(34.dp).height(24.dp)
+                        ) { Text("-", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "${s.tv_overscan_pct}%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            color = Win95Colors.Text
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Win95Button(
+                            onClick = { s = s.copy(tv_overscan_pct = (s.tv_overscan_pct + 1).coerceIn(0, 6)) },
+                            modifier = Modifier.width(34.dp).height(24.dp)
+                        ) { Text("+", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                    }
+                    SettingRow {
+                        Win95Checkbox(
+                            checked = s.tv_lite_mode,
+                            onToggle = { s = s.copy(tv_lite_mode = !s.tv_lite_mode) }
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        SettingLabel("Lite фокус (без анимаций на слабом ТВ)")
+                    }
+                    SettingRow {
+                        Box(Modifier.width(140.dp)) {
+                            SettingLabel("IP телевизора")
+                        }
+                        Win95TextField(
+                            value = tvIpText,
+                            onValueChange = { tvIpText = it.trim().take(45) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (!localIp.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Приёмник этого устройства: $localIp:8099 (TorrServer :8090)",
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = Win95Colors.Navy
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(6.dp))
             }
 
@@ -242,10 +351,12 @@ fun SettingsScreen(
                     onClick = {
                         val updated = s.copy(
                             history_limit = historyLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.history_limit,
-                            play_log_limit = playLogLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.play_log_limit
+                            play_log_limit = playLogLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.play_log_limit,
+                            tv_ip = tvIpText.ifBlank { s.tv_ip }
                         )
                         SettingsStore.save(ctx, updated)
                         ctx.toast("Сохранено")
+                        onSettingsChanged()
                         onBack()
                     },
                     modifier = Modifier.weight(1f).height(32.dp)

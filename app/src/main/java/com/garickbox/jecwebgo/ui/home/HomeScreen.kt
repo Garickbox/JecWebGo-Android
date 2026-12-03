@@ -40,6 +40,8 @@ import com.garickbox.jecwebgo.data.download.DownloadRepository
 import com.garickbox.jecwebgo.data.download.DownloadRequest
 import com.garickbox.jecwebgo.data.network.TorrentItem
 import com.garickbox.jecwebgo.ui.common.PlayActions
+import com.garickbox.jecwebgo.ui.common.tvFocusable
+import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.util.MagnetUtil
 import kotlinx.coroutines.launch
 import com.garickbox.jecwebgo.util.TitleUtil
@@ -55,10 +57,17 @@ private fun posterUrl(poster: String): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onOpenSearch: (String) -> Unit, vm: HomeViewModel = viewModel()) {
+fun HomeScreen(
+    onOpenSearch: (String) -> Unit,
+    tvRefreshNonce: Int = 0,
+    vm: HomeViewModel = viewModel()
+) {
     val s by vm.state.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    LaunchedEffect(tvRefreshNonce) {
+        if (tvRefreshNonce > 0) vm.refresh()
+    }
     var selected by remember { mutableStateOf<GroupedTorrent?>(null) }
     var noNet by remember { mutableStateOf(false) }
     var netCheckKey by remember { mutableIntStateOf(0) }
@@ -95,7 +104,10 @@ fun HomeScreen(onOpenSearch: (String) -> Unit, vm: HomeViewModel = viewModel()) 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(s.error ?: "Нет данных", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(12.dp))
-                        Button(onClick = { vm.refresh() }) { Text("Загрузить") }
+                        Button(
+                            onClick = { vm.refresh() },
+                            modifier = Modifier.tvFocusable(cornerRadius = 10.dp)
+                        ) { Text("Загрузить") }
                     }
                 }
                 else -> LazyVerticalGrid(
@@ -134,7 +146,13 @@ fun HomeScreen(onOpenSearch: (String) -> Unit, vm: HomeViewModel = viewModel()) 
 
 @Composable
 private fun GroupCard(g: GroupedTorrent, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable { onClick() }, shape = RoundedCornerShape(10.dp)) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.03f)
+            .clickable { onClick() },
+        shape = RoundedCornerShape(10.dp)
+    ) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             val url = remember(g.poster) { posterUrl(g.poster) }
             Box(Modifier.fillMaxSize(),
@@ -220,6 +238,17 @@ private fun DetailsDialog(
     var pickerFor by remember { mutableStateOf<TorrentItem?>(null) }
     var filesFor by remember { mutableStateOf<List<TorrentFile>>(emptyList()) }
     var loadingFiles by remember { mutableStateOf(false) }
+    var castTarget by remember { mutableStateOf<TorrentItem?>(null) }
+
+    castTarget?.let { item ->
+        TvCastDialog(
+            magnet = item.magnet,
+            title = item.title,
+            poster = item.poster,
+            description = item.description,
+            onDismiss = { castTarget = null }
+        )
+    }
 
     pickerFor?.let { item ->
         FilePickerDialog(
@@ -292,54 +321,79 @@ private fun DetailsDialog(
                                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.width(6.dp))
-                            Button(onClick = { onPlay(item); onClose() },
-                                modifier = Modifier.height(36.dp).width(46.dp), contentPadding = PaddingValues(0.dp)) {
+                            Button(
+                                onClick = { onPlay(item); onClose() },
+                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
                                 Text("▶", fontSize = 14.sp)
                             }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    com.garickbox.jecwebgo.data.store.BookmarkStore.addRaw(ctx, item.title, item.magnet)
-                                    ctx.toast("В метки: ${item.title}")
-                                }
-                            }, modifier = Modifier.height(36.dp).width(46.dp), contentPadding = PaddingValues(0.dp)) {
+                            OutlinedButton(
+                                onClick = { castTarget = item },
+                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text("📺", fontSize = 14.sp)
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        com.garickbox.jecwebgo.data.store.BookmarkStore.addRaw(ctx, item.title, item.magnet)
+                                        ctx.toast("В метки: ${item.title}")
+                                    }
+                                },
+                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
                                 Text("🔖", fontSize = 14.sp)
                             }
                             Spacer(Modifier.width(4.dp))
-                            Button(onClick = {
-                                pickerFor = item
-                                loadingFiles = true
-                                filesFor = emptyList()
-                                scope.launch {
-                                    try {
-                                        val h = TorrentRepository.add(item.magnet) ?: MagnetUtil.hashOf(item.magnet)
-                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                                            try { TorrentRepository.preload(h, 5, 4) } catch (_: Exception) {}
+                            Button(
+                                onClick = {
+                                    pickerFor = item
+                                    loadingFiles = true
+                                    filesFor = emptyList()
+                                    scope.launch {
+                                        try {
+                                            val h = TorrentRepository.add(item.magnet) ?: MagnetUtil.hashOf(item.magnet)
+                                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                                try { TorrentRepository.preload(h, 5, 4) } catch (_: Exception) {}
+                                            }
+                                            var got: List<com.garickbox.jecwebgo.domain.TorrentFile> = emptyList()
+                                            val deadline = System.currentTimeMillis() + 20000L
+                                            while (System.currentTimeMillis() < deadline && got.isEmpty()) {
+                                                got = TorrentRepository.getFiles(h)
+                                                if (got.isEmpty()) kotlinx.coroutines.delay(1000)
+                                            }
+                                            filesFor = got
+                                            if (got.isEmpty()) {
+                                                ctx.toast("TorrServer не отдал файлы (нет пиров?)", android.widget.Toast.LENGTH_LONG)
+                                            }
+                                        } catch (e: Exception) {
+                                            android.util.Log.e("JecWeb", "HomeScreen pickFiles fail: ${e.message}")
+                                            ctx.toast("Ошибка: ${e.message?.take(60) ?: "unknown"}", android.widget.Toast.LENGTH_LONG)
+                                        } finally {
+                                            loadingFiles = false
                                         }
-                                        var got: List<com.garickbox.jecwebgo.domain.TorrentFile> = emptyList()
-                                        val deadline = System.currentTimeMillis() + 20000L
-                                        while (System.currentTimeMillis() < deadline && got.isEmpty()) {
-                                            got = TorrentRepository.getFiles(h)
-                                            if (got.isEmpty()) kotlinx.coroutines.delay(1000)
-                                        }
-                                        filesFor = got
-                                        if (got.isEmpty()) {
-                                            ctx.toast("TorrServer не отдал файлы (нет пиров?)", android.widget.Toast.LENGTH_LONG)
-                                        }
-                                    } catch (e: Exception) {
-                                        android.util.Log.e("JecWeb", "HomeScreen pickFiles fail: ${e.message}")
-                                        ctx.toast("Ошибка: ${e.message?.take(60) ?: "unknown"}", android.widget.Toast.LENGTH_LONG)
-                                    } finally {
-                                        loadingFiles = false
                                     }
-                                }
-                            }, modifier = Modifier.height(36.dp).width(46.dp), contentPadding = PaddingValues(0.dp)) {
+                                },
+                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
                                 Text("⬇", fontSize = 14.sp)
                             }
                         }
                         HorizontalDivider()
                     }
                     Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onClose,
+                        modifier = Modifier.fillMaxWidth().tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.01f)
+                    ) {
+                        Text("Закрыть")
+                    }
                 }
             }
         }

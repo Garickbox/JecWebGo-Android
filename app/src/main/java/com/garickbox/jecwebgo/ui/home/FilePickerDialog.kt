@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.garickbox.jecwebgo.domain.TorrentFile
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 
 @Composable
 fun FilePickerDialog(
@@ -67,14 +68,19 @@ fun FilePickerDialog(
                     // Верхние кнопки
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            files.forEach { selected[it.id] = true }
-                        }) { Text("Всё", fontSize = 12.sp) }
-                        TextButton(onClick = { selected.clear() }) { Text("Ничего", fontSize = 12.sp) }
+                        TextButton(
+                            onClick = { files.forEach { selected[it.id] = true } },
+                            modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.02f)
+                        ) { Text("Всё", fontSize = 12.sp) }
+                        TextButton(
+                            onClick = { selected.clear() },
+                            modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.02f)
+                        ) { Text("Ничего", fontSize = 12.sp) }
                         if (hasSubdirs) {
-                            TextButton(onClick = {
-                                files.forEach { selected[it.id] = true }
-                            }) {
+                            TextButton(
+                                onClick = { files.forEach { selected[it.id] = true } },
+                                modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.02f)
+                            ) {
                                 Text("Скачать папкой", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary)
                             }
@@ -92,6 +98,7 @@ fun FilePickerDialog(
                                 val someSel = folderSomeSelected(fg)
                                 Row(
                                     Modifier.fillMaxWidth()
+                                        .tvFocusable(cornerRadius = 6.dp, borderWidth = 2.dp, scaleOnFocus = 1.01f)
                                         .clickable {
                                             expanded = if (isExpanded) expanded - fg.dir else expanded + fg.dir
                                         }
@@ -124,7 +131,9 @@ fun FilePickerDialog(
                                     fg.files.forEach { f ->
                                         val isSel = selected[f.id] == true
                                         Row(
-                                            Modifier.fillMaxWidth().clickable { selected[f.id] = !isSel }
+                                            Modifier.fillMaxWidth()
+                                                .tvFocusable(cornerRadius = 6.dp, borderWidth = 2.dp, scaleOnFocus = 1.01f)
+                                                .clickable { selected[f.id] = !isSel }
                                                 .padding(start = 32.dp, top = 2.dp, bottom = 2.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -145,7 +154,9 @@ fun FilePickerDialog(
                             itemsIndexed(files, key = { idx, f -> "file_${f.id}_$idx" }) { _, f ->
                                 val isSel = selected[f.id] == true
                                 Row(
-                                    Modifier.fillMaxWidth().clickable { selected[f.id] = !isSel }
+                                    Modifier.fillMaxWidth()
+                                        .tvFocusable(cornerRadius = 6.dp, borderWidth = 2.dp, scaleOnFocus = 1.01f)
+                                        .clickable { selected[f.id] = !isSel }
                                         .padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -164,13 +175,16 @@ fun FilePickerDialog(
 
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Отмена") }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f)
+                    ) { Text("Отмена") }
                     Button(
                         onClick = {
                             val picked = files.filter { selected[it.id] == true }
                             onConfirm(picked)
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
                         enabled = selected.count { it.value } > 0
                     ) { Text("В очередь") }
                 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
@@ -20,8 +21,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -43,9 +46,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.service.TorrServerService
 import com.garickbox.jecwebgo.ui.about.AboutScreen
 import com.garickbox.jecwebgo.ui.download.DownloadScreenWin95
+import com.garickbox.jecwebgo.ui.common.TvNavItem
+import com.garickbox.jecwebgo.ui.common.TvNavRail
+import com.garickbox.jecwebgo.ui.common.TvSupport
 import com.garickbox.jecwebgo.ui.common.win95.Win95BottomBar
 import com.garickbox.jecwebgo.ui.common.win95.Win95Tab
 import com.garickbox.jecwebgo.ui.handoff.HandoffDialog
@@ -227,11 +234,19 @@ class MainActivity : ComponentActivity() {
                 val pagerState = rememberPagerState(pageCount = { tabs.size })
                 val scope = rememberCoroutineScope()
                 var searchResetKey by remember { mutableIntStateOf(0) }
+                var appSettings by remember { mutableStateOf(SettingsStore.load(this@MainActivity)) }
+                val isTvUi = remember(appSettings.tv_ui_mode) {
+                    TvSupport.isTvUi(this@MainActivity, appSettings)
+                }
+                val tvLite = appSettings.tv_lite_mode || (isTvUi && TvSupport.isLowRam(this@MainActivity))
                 val playerRequest by PendingPlayer.data.collectAsState()
                 LaunchedEffect(pendingTabFromIntent) {
                     pendingTabFromIntent?.let { t ->
                         val idx = tabs.indexOfFirst { it.route == t }
-                        if (idx >= 0) pagerState.animateScrollToPage(idx)
+                        if (idx >= 0) {
+                            if (tvLite || isTvUi) pagerState.scrollToPage(idx)
+                            else pagerState.animateScrollToPage(idx)
+                        }
                         pendingTabFromIntent = null
                     }
                 }
@@ -259,6 +274,7 @@ class MainActivity : ComponentActivity() {
                     else -> subRoute ?: pagerRoute
                 }
                 var pendingSearch by remember { mutableStateOf<String?>(null) }
+                var tvRefreshNonce by remember { mutableIntStateOf(0) }
                 LaunchedEffect(subRoute, pagerState.currentPage) {
                     android.util.Log.d("JecWeb", "UI: subRoute=$subRoute inSubroute=$inSubroute page=${pagerState.currentPage} current=$current")
                     updatePipForRoute(subRoute ?: "empty")
@@ -276,21 +292,75 @@ class MainActivity : ComponentActivity() {
                         android.util.Log.d("JecWeb", "bars refresh after player exit, reloadKey=${layoutReloadKey.intValue}")
                     }
                 }
-                // Scaffold убран: он резервировал pad.bottom → под панелью был чёрный фон.
-                // Box(fillMaxSize) — content идёт на всю высоту, панель поверх (overlay).
-                Box(Modifier.fillMaxSize()) {
+                val hideNavBar = subRoute == "player"
+                    && (playerRequest?.loading == true || playerRequest?.isPlaying == true)
+                val overscanPad = if (isTvUi && subRoute != "player") {
+                    TvSupport.overscanPaddingDp(appSettings.tv_overscan_pct)
+                } else 0.dp
+                val tvNavItems = remember {
+                    listOf(
+                        TvNavItem("home", "Главная", Icons.Filled.Home),
+                        TvNavItem("search", "Поиск", Icons.Filled.Search),
+                        TvNavItem("downloads", "Загрузки", Icons.Filled.Download),
+                        TvNavItem("settings", "Настройки", Icons.Filled.Settings),
+                        TvNavItem("about", "О нас", Icons.Filled.Info)
+                    )
+                }
+                val selectedTvRoute = if (inSubroute && subRoute != "player") (subRoute ?: pagerRoute) else pagerRoute
+                val effectiveBottomBarHeight = if (isTvUi) 0.dp else 56.dp
+
+                // На телефоне — чистый Box(fillMaxSize) с нижней панелью;
+                // на Android TV — левый TvNavRail + overscan safe-area (отключается в плеере).
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isTvUi && subRoute != "player") {
+                                Modifier.background(Color(0xFF07080D)).padding(overscanPad)
+                            } else Modifier
+                        )
+                ) {
+                    if (isTvUi && !hideNavBar) {
+                        TvNavRail(
+                            items = tvNavItems,
+                            selectedId = selectedTvRoute,
+                            liteMode = tvLite,
+                            onSelect = { item ->
+                                if (item.id in setOf("settings", "about")) {
+                                    nav.navigate(item.id) { launchSingleTop = true }
+                                } else {
+                                    val idx = tabs.indexOfFirst { it.route == item.id }
+                                    if (idx >= 0) {
+                                        if (item.id == "search") searchResetKey++
+                                        if (inSubroute) nav.popBackStack("empty", inclusive = false)
+                                        scope.launch {
+                                            if (tvLite) pagerState.scrollToPage(idx)
+                                            else pagerState.animateScrollToPage(idx)
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize(),
                             beyondViewportPageCount = 1,
-                            userScrollEnabled = !(subRoute == "player"
+                            userScrollEnabled = !isTvUi && !(subRoute == "player"
                                 && (playerRequest?.loading == true || playerRequest?.isPlaying == true))
                         ) { page ->
                             when (page) {
-                                0 -> HomeScreen(onOpenSearch = { q ->
-                                    pendingSearch = q
-                                    scope.launch { pagerState.animateScrollToPage(1) }
-                                })
+                                0 -> HomeScreen(
+                                    onOpenSearch = { q ->
+                                        pendingSearch = q
+                                        scope.launch {
+                                            if (tvLite || isTvUi) pagerState.scrollToPage(1)
+                                            else pagerState.animateScrollToPage(1)
+                                        }
+                                    },
+                                    tvRefreshNonce = tvRefreshNonce
+                                )
                                 1 -> SearchScreen(
                                     pendingQuery = pendingSearch,
                                     onQueryConsumed = { pendingSearch = null },
@@ -298,26 +368,32 @@ class MainActivity : ComponentActivity() {
                                 )
                                 2 -> DownloadScreenWin95(
                                     onNavigate = { route -> nav.navigate(route) { launchSingleTop = true } },
-                                    bottomBarHeight = 56.dp
+                                    bottomBarHeight = effectiveBottomBarHeight
                                 )
                             }
                         }
                         androidx.compose.runtime.key(layoutReloadKey.intValue) {
-                            // StatusBar: на ВСЕХ вкладках (Home/Search/Download/More) + на LoadingView
                             // StatusBar: ТОЛЬКО на Home (page=0). Ни Search, ни Download, ни More, ни player.
                             val showStatusBar = !inSubroute && pagerState.currentPage == 0
                             if (showStatusBar) {
-                                // НЕ statusBarsPadding — insets = 0 после hide(systemBars) → StatusBar на y=0.
-                                // Фикс. top padding 8dp для отступа от чёлки/края.
                                 Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 8.dp)) {
-                                    StatusBar()
+                                    StatusBar(
+                                        showTvRefresh = isTvUi,
+                                        onTvRefresh = { tvRefreshNonce++ }
+                                    )
                                 }
                             }
                         }
                         NavHost(nav, "empty", Modifier.fillMaxSize()) {
                             composable("empty") {}
-                            composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, bottomBarHeight = 56.dp) }
-                            composable("about") { AboutScreen(onBack = { nav.popBackStack() }, bottomBarHeight = 56.dp) }
+                            composable("settings") {
+                                SettingsScreen(
+                                    onBack = { nav.popBackStack() },
+                                    onSettingsChanged = { appSettings = SettingsStore.load(this@MainActivity) },
+                                    bottomBarHeight = effectiveBottomBarHeight
+                                )
+                            }
+                            composable("about") { AboutScreen(onBack = { nav.popBackStack() }, bottomBarHeight = effectiveBottomBarHeight) }
                             composable("player") {
                                 val pr = playerRequest
                                 if (pr == null) {
@@ -363,12 +439,9 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        // NavBar — overlay ПОВЕРХ content.
-                        // Скрыта: LoadingView (loading) + VLC playing. Видна: VLC paused, Home/Search/More.
-                        val hideNavBar = subRoute == "player"
-                            && (playerRequest?.loading == true || playerRequest?.isPlaying == true)
+                        // Нижняя панель только для телефонного UI (на TV слева работает TvNavRail).
                         androidx.compose.runtime.key(layoutReloadKey.intValue) {
-                        if (!hideNavBar) {
+                        if (!isTvUi && !hideNavBar) {
                             Box(
                                 Modifier
                                     .align(Alignment.BottomCenter)
@@ -431,6 +504,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         }  // key(layoutReloadKey) NavBar
+                    }
                 }
             }
         }
@@ -443,12 +517,13 @@ class MainActivity : ComponentActivity() {
     private var needAllFilesRequest by mutableStateOf(false)
 
     private fun requestRuntimePermissions() {
+        val isTv = TvSupport.isTvHardware(this)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 100)
         }
         if (android.os.Build.VERSION.SDK_INT >= 30) {
-            if (!android.os.Environment.isExternalStorageManager()) {
+            if (!isTv && !android.os.Environment.isExternalStorageManager()) {
                 needAllFilesRequest = true
             }
         } else {
@@ -456,16 +531,18 @@ class MainActivity : ComponentActivity() {
                 requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), 101)
             }
         }
-        try {
-            val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                needBatteryOptRequest = true
+        if (!isTv) {
+            try {
+                val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                    needBatteryOptRequest = true
+                }
+            } catch (_: Exception) {}
+            if (com.garickbox.jecwebgo.admin.AdminReceiver.isActive(this)) {
+                com.garickbox.jecwebgo.admin.AdminReceiver.applyWhitelist(this)
+            } else {
+                needAdminRequest = true
             }
-        } catch (_: Exception) {}
-        if (com.garickbox.jecwebgo.admin.AdminReceiver.isActive(this)) {
-            com.garickbox.jecwebgo.admin.AdminReceiver.applyWhitelist(this)
-        } else {
-            needAdminRequest = true
         }
     }
 

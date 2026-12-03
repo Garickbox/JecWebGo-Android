@@ -25,6 +25,7 @@ import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.garickbox.jecwebgo.data.network.TmdbMovie
 import com.garickbox.jecwebgo.data.network.TmdbRepository
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 
 @Composable
 fun TmdbDetailsDialog(movie: TmdbMovie, onDismiss: () -> Unit, onSearch: (String) -> Unit, onActorClick: (Int, String) -> Unit = { _, _ -> }) {
@@ -121,6 +122,7 @@ fun TmdbDetailsDialog(movie: TmdbMovie, onDismiss: () -> Unit, onSearch: (String
                             movie.cast_details.take(8).forEach { c ->
                                 Column(
                                     Modifier.width(60.dp)
+                                        .tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
                                         .clickable { onActorClick(c.id, c.name) },
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
@@ -157,14 +159,18 @@ fun TmdbDetailsDialog(movie: TmdbMovie, onDismiss: () -> Unit, onSearch: (String
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onSearch(movie.title); onDismiss() },
-                            modifier = Modifier.weight(1f).height(40.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Button(
+                            onClick = { onSearch(movie.title); onDismiss() },
+                            modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
                             Text("🔍 Искать", fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
-                        OutlinedButton(onClick = onDismiss,
-                            modifier = Modifier.weight(1f).height(40.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
                             Text("Закрыть", fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
                     }

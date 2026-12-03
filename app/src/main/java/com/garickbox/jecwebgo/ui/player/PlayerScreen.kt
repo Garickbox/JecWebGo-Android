@@ -10,18 +10,25 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.app.admin.DevicePolicyManager
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
@@ -37,6 +44,7 @@ import com.garickbox.jecwebgo.data.store.PlayLogStore
 import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.domain.TorrentRepository
+import com.garickbox.jecwebgo.ui.common.TvSupport
 import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.CoroutineScope
@@ -153,7 +161,23 @@ private fun PlayerScreenImpl(
         }
     }
 
-    BackHandler { TouchBlockerService.stop(context); onBack() }
+    val isTv = remember(context) {
+        val st = runCatching { SettingsStore.load(context) }.getOrNull()
+        TvSupport.isTvUi(context, st)
+    }
+    var controlsVisible by remember { mutableStateOf(!isTv) }
+    var keyActivityNonce by remember { mutableIntStateOf(0) }
+    var remoteOsdNonce by remember { mutableIntStateOf(0) }
+    val rootFocusRequester = remember { FocusRequester() }
+
+    BackHandler {
+        if (isTv && controlsVisible) {
+            controlsVisible = false
+        } else {
+            TouchBlockerService.stop(context)
+            onBack()
+        }
+    }
 
     val vlcView = remember {
         VLCVideoLayout(context).apply {
@@ -183,7 +207,6 @@ private fun PlayerScreenImpl(
     var isPlaying by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
-    var controlsVisible by remember { mutableStateOf(true) }
     var backgroundedAt by remember { mutableLongStateOf(0L) }
     var wasPlayingBeforeBackground by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -699,10 +722,35 @@ private fun PlayerScreenImpl(
         }
     }
 
-    LaunchedEffect(controlsVisible) {
+    LaunchedEffect(controlsVisible, keyActivityNonce) {
         if (controlsVisible) {
-            delay(4000)
+            delay(if (isTv) 5000L else 4000L)
             controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(remoteOsdNonce) {
+        if (remoteOsdNonce > 0) {
+            delay(1300L)
+            gestureVisible = false
+            gestureHint = ""
+        }
+    }
+
+    LaunchedEffect(
+        controlsVisible,
+        firstFrameReady,
+        audioSheet,
+        subSheet,
+        seriesSheet,
+        speedMenuSheet,
+        aspectMenuSheet,
+        sleepSheet,
+        restrictedSettingsDialog
+    ) {
+        val anySheet = audioSheet || subSheet || seriesSheet || speedMenuSheet || aspectMenuSheet || sleepSheet || restrictedSettingsDialog
+        if (isTv && firstFrameReady && !controlsVisible && !anySheet) {
+            runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
@@ -812,7 +860,111 @@ private fun PlayerScreenImpl(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    fun showRemoteOsd(text: String) {
+        gestureHint = text
+        gestureVisible = true
+        remoteOsdNonce++
+    }
+
+    fun seekByRemote(deltaMs: Long, labelPrefix: String) {
+        val cur = mediaPlayer.time.coerceAtLeast(0L)
+        val maxDur = if (duration > 0L) duration else Long.MAX_VALUE
+        val target = (cur + deltaMs).coerceIn(0L, maxDur)
+        mediaPlayer.time = target
+        position = target
+        showRemoteOsd("$labelPrefix · ${formatTime(target)}")
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown || isInPip || !firstFrameReady || uiLocked) {
+                    return@onPreviewKeyEvent false
+                }
+                val code = ev.nativeKeyEvent.keyCode
+                keyActivityNonce++
+                when (code) {
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    AndroidKeyEvent.KEYCODE_SPACE -> {
+                        if (isPlaying) {
+                            mediaPlayer.pause()
+                            showRemoteOsd("⏸ Пауза")
+                        } else {
+                            mediaPlayer.play()
+                            showRemoteOsd("▶ Играет")
+                        }
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        if (!isPlaying) mediaPlayer.play()
+                        showRemoteOsd("▶ Играет")
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        if (isPlaying) mediaPlayer.pause()
+                        showRemoteOsd("⏸ Пауза")
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        seekByRemote(-10_000L, "⏪ -10с")
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        seekByRemote(10_000L, "⏩ +10с")
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_NEXT,
+                    AndroidKeyEvent.KEYCODE_CHANNEL_UP -> {
+                        nextSeries()
+                        showRemoteOsd("⏭ Следующая серия")
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                    AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                        prevSeries()
+                        showRemoteOsd("⏮ Предыдущая серия")
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MENU,
+                    AndroidKeyEvent.KEYCODE_INFO -> {
+                        controlsVisible = !controlsVisible
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (!controlsVisible) {
+                            seekByRemote(-10_000L, "⏪ -10с")
+                            true
+                        } else false
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (!controlsVisible) {
+                            seekByRemote(10_000L, "⏩ +10с")
+                            true
+                        } else false
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER,
+                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        if (!controlsVisible) {
+                            controlsVisible = true
+                            true
+                        } else false
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_UP,
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (!controlsVisible) {
+                            controlsVisible = true
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+    ) {
         AndroidView(factory = { vlcView }, modifier = Modifier.fillMaxSize())
 
         if (!isInPip) {
@@ -854,6 +1006,7 @@ private fun PlayerScreenImpl(
                     currentIdx = currentIdx,
                     mediaPlayer = mediaPlayer,
                     vlcView = vlcView,
+                    isTv = isTv,
                     onBack = { TouchBlockerService.stop(context); onBack() },
                     onPlaybackRateChange = { playbackRate = it },
                     onOpenSpeedMenu = { speedMenuSheet = true },

@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.theme.Win95Colors
 
 data class Win95SubTab(
@@ -41,6 +42,13 @@ fun Win95TabsStrip(
                 Modifier
                     .background(if (isSel) Win95Colors.White else Win95Colors.Face)
                     .win95Bevel(raised = true, thickness = 2.dp)
+                    .tvFocusable(
+                        focusedBorderColor = Win95Colors.Navy,
+                        cornerRadius = 0.dp,
+                        borderWidth = 2.dp,
+                        liteMode = true,
+                        scaleOnFocus = 1f
+                    )
                     .padding(horizontal = 10.dp, vertical = 3.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

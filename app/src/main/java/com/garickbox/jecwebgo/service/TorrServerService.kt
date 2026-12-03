@@ -40,6 +40,7 @@ class TorrServerService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true).build())
         TorrServerLauncher.start(this)
+        TvCastServer.start(this)
         val prefs = getSharedPreferences("torrsettings", android.content.Context.MODE_PRIVATE)
         val configDb = java.io.File(filesDir, "config.db")
         val configAge = if (configDb.exists()) System.currentTimeMillis() - configDb.lastModified() else Long.MAX_VALUE
@@ -94,6 +95,7 @@ class TorrServerService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        TvCastServer.stop()
         TorrServerLauncher.stop()
         super.onDestroy()
     }

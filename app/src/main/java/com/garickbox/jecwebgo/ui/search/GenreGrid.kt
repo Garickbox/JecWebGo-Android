@@ -26,6 +26,7 @@ import com.garickbox.jecwebgo.data.network.TmdbCache
 import com.garickbox.jecwebgo.data.network.TmdbCategory
 import com.garickbox.jecwebgo.data.network.TmdbGenre
 import com.garickbox.jecwebgo.data.network.TmdbRepository
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlin.random.Random
 
 private val FALLBACK_GENRES = listOf(
@@ -129,10 +130,13 @@ fun GenreGrid(
                 Spacer(Modifier.height(8.dp))
                 Text(loadError ?: "Ошибка", color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = {
-                    TmdbCache.invalidate()
-                    reloadKey++
-                }) { Text("Сбросить кэш") }
+                Button(
+                    onClick = {
+                        TmdbCache.invalidate()
+                        reloadKey++
+                    },
+                    modifier = Modifier.tvFocusable(cornerRadius = 10.dp)
+                ) { Text("Сбросить кэш") }
             }
         }
         return
@@ -193,10 +197,16 @@ fun GenreGrid(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showAllActors = true }) {
+                    TextButton(
+                        onClick = { showAllActors = true },
+                        modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    ) {
                         Text("🔍 Все", fontSize = 11.sp)
                     }
-                    TextButton(onClick = { seed = Random.nextInt() }) {
+                    TextButton(
+                        onClick = { seed = Random.nextInt() },
+                        modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    ) {
                         Text("🎲", fontSize = 11.sp)
                     }
                 }
@@ -244,7 +254,11 @@ private fun SectionHeader(text: String) {
 @Composable
 private fun TileCard(emoji: String, name: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Card(
-        modifier.fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick),
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.04f)
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
@@ -266,7 +280,10 @@ private fun TileCard(emoji: String, name: String, modifier: Modifier = Modifier,
 private fun ActorTile(actor: TmdbActor, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val url = remember(actor.id, actor.profile_file) { TmdbRepository.actorPhotoUrl(actor.profile_file) }
     Column(
-        modifier.aspectRatio(0.7f).clickable(onClick = onClick),
+        modifier
+            .aspectRatio(0.7f)
+            .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.04f)
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(

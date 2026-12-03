@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.garickbox.jecwebgo.data.network.TmdbMovie
 import com.garickbox.jecwebgo.data.network.TmdbRepository
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 
 @Composable
 fun GenreMoviesSheet(
@@ -98,7 +99,10 @@ fun GenreMoviesSheet(
                         Text("$emoji $title", style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f))
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(32.dp).tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f)
+                        ) {
                             Text("✕", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -139,7 +143,13 @@ fun GenreMoviesSheet(
 @Composable
 private fun MovieCard(movie: TmdbMovie, onClick: () -> Unit) {
     val mctx = LocalContext.current
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick), shape = RoundedCornerShape(10.dp)) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.03f)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp)
+    ) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             val url = remember(movie.id, movie.poster_file) { TmdbRepository.posterUrl(movie) }
             Box(Modifier.fillMaxSize(), Alignment.Center) {

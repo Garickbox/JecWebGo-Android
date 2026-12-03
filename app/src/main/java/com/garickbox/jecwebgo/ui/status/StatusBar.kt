@@ -1,6 +1,7 @@
 package com.garickbox.jecwebgo.ui.status
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.data.network.HttpClient
 import com.garickbox.jecwebgo.domain.TorrentRepository
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -23,7 +25,10 @@ import kotlinx.coroutines.delay
 import okhttp3.Request
 
 @Composable
-fun StatusBar() {
+fun StatusBar(
+    showTvRefresh: Boolean = false,
+    onTvRefresh: () -> Unit = {}
+) {
     val ctx = LocalContext.current
     var tsAlive by remember { mutableStateOf<Boolean?>(null) }
     var jacAlive by remember { mutableStateOf<Boolean?>(null) }
@@ -81,10 +86,23 @@ fun StatusBar() {
         Dot("JacRed", jacAlive)
         // Разрыв
         Spacer(Modifier.weight(1f))
-        // 2 справа: Постеры + База
+        // 2 справа: Постеры + База (+ кнопка Обновить на Android TV)
         Dot("Постеры", posterAlive)
         Spacer(Modifier.width(10.dp))
         BaseDot(baseAgeHours)
+        if (showTvRefresh) {
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF00A0D0).copy(alpha = 0.25f))
+                    .tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    .clickable { onTvRefresh() }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text("🔄 Обновить", fontSize = 10.sp, color = Color.White)
+            }
+        }
     }
 }
 

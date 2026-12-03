@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.admin.TouchBlockerService
+import com.garickbox.jecwebgo.data.store.SettingsStore
+import com.garickbox.jecwebgo.ui.common.TvSupport
 import com.garickbox.jecwebgo.util.toast
 import org.videolan.libvlc.MediaPlayer
 import kotlin.math.abs
@@ -58,6 +60,11 @@ internal fun PlayerGestureLayer(
     val curDuration by rememberUpdatedState(duration)
     val curScreenWidthPx by rememberUpdatedState(screenWidthPx)
 
+    val isTv = remember(context) {
+        val st = runCatching { SettingsStore.load(context) }.getOrNull()
+        TvSupport.isTvUi(context, st)
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -68,7 +75,7 @@ internal fun PlayerGestureLayer(
                         if (curIsPlaying) mediaPlayer.pause() else mediaPlayer.play()
                     },
                     onLongPress = {
-                        if (!curUiLocked) {
+                        if (!isTv && !curUiLocked) {
                             onLockEnabled()
                             vibrateShort(context)
                             if (TouchBlockerService.isEnabled(context)) {
@@ -88,67 +95,70 @@ internal fun PlayerGestureLayer(
                     }
                 )
             }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        dragStartX = offset.x
-                        dragStartY = offset.y
-                        dragMode = 0
-                        dragStartTimeMs = mediaPlayer.time
-                        seekTarget = mediaPlayer.time
-                        dragStartVolume = mediaPlayer.volume
-                        dragStartBrightness = actForGest?.window?.attributes?.screenBrightness ?: -1f
-                        if (dragStartBrightness < 0f) dragStartBrightness = 0.5f
-                        onGestureHintChange(true, "")
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        val totalDx = change.position.x - dragStartX
-                        val totalDy = change.position.y - dragStartY
-                        if (dragMode == 0) {
-                            dragMode = if (abs(totalDx) > abs(totalDy)) 1
-                            else if (dragStartX < curScreenWidthPx / 2) 3
-                            else 2
-                        }
-                        when (dragMode) {
-                            1 -> {
-                                val dur = curDuration
-                                val deltaMs = (totalDx / 200f * 10000f).toLong()
-                                seekTarget = (dragStartTimeMs + deltaMs).coerceIn(0, dur.coerceAtLeast(0L))
-                                onGestureHintChange(true, "${formatTime(seekTarget)} / ${formatTime(dur)}")
+            .then(
+                if (isTv) Modifier
+                else Modifier.pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            dragStartX = offset.x
+                            dragStartY = offset.y
+                            dragMode = 0
+                            dragStartTimeMs = mediaPlayer.time
+                            seekTarget = mediaPlayer.time
+                            dragStartVolume = mediaPlayer.volume
+                            dragStartBrightness = actForGest?.window?.attributes?.screenBrightness ?: -1f
+                            if (dragStartBrightness < 0f) dragStartBrightness = 0.5f
+                            onGestureHintChange(true, "")
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val totalDx = change.position.x - dragStartX
+                            val totalDy = change.position.y - dragStartY
+                            if (dragMode == 0) {
+                                dragMode = if (abs(totalDx) > abs(totalDy)) 1
+                                else if (dragStartX < curScreenWidthPx / 2) 3
+                                else 2
                             }
-                            2 -> {
-                                val delta = (totalDy / 600f * 200).toInt()
-                                val newVol = (dragStartVolume - delta).coerceIn(0, 200)
-                                mediaPlayer.volume = newVol
-                                onGestureHintChange(true, "🔊 $newVol%")
-                            }
-                            3 -> {
-                                val delta = -totalDy / 800f
-                                val newBr = (dragStartBrightness + delta).coerceIn(0.05f, 1.0f)
-                                actForGest?.window?.let { w ->
-                                    val lp = w.attributes
-                                    lp.screenBrightness = newBr
-                                    w.attributes = lp
+                            when (dragMode) {
+                                1 -> {
+                                    val dur = curDuration
+                                    val deltaMs = (totalDx / 200f * 10000f).toLong()
+                                    seekTarget = (dragStartTimeMs + deltaMs).coerceIn(0, dur.coerceAtLeast(0L))
+                                    onGestureHintChange(true, "${formatTime(seekTarget)} / ${formatTime(dur)}")
                                 }
-                                onGestureHintChange(true, "☀ ${(newBr * 100).toInt()}%")
+                                2 -> {
+                                    val delta = (totalDy / 600f * 200).toInt()
+                                    val newVol = (dragStartVolume - delta).coerceIn(0, 200)
+                                    mediaPlayer.volume = newVol
+                                    onGestureHintChange(true, "🔊 $newVol%")
+                                }
+                                3 -> {
+                                    val delta = -totalDy / 800f
+                                    val newBr = (dragStartBrightness + delta).coerceIn(0.05f, 1.0f)
+                                    actForGest?.window?.let { w ->
+                                        val lp = w.attributes
+                                        lp.screenBrightness = newBr
+                                        w.attributes = lp
+                                    }
+                                    onGestureHintChange(true, "☀ ${(newBr * 100).toInt()}%")
+                                }
                             }
+                        },
+                        onDragEnd = {
+                            if (dragMode == 1 && curDuration > 0) {
+                                mediaPlayer.time = seekTarget
+                                android.util.Log.d("JecWeb", "seek -> $seekTarget")
+                            }
+                            dragMode = 0
+                            onGestureHintChange(false, "")
+                        },
+                        onDragCancel = {
+                            dragMode = 0
+                            onGestureHintChange(false, "")
                         }
-                    },
-                    onDragEnd = {
-                        if (dragMode == 1 && curDuration > 0) {
-                            mediaPlayer.time = seekTarget
-                            android.util.Log.d("JecWeb", "seek -> $seekTarget")
-                        }
-                        dragMode = 0
-                        onGestureHintChange(false, "")
-                    },
-                    onDragCancel = {
-                        dragMode = 0
-                        onGestureHintChange(false, "")
-                    }
-                )
-            }
+                    )
+                }
+            )
     )
 }
 
