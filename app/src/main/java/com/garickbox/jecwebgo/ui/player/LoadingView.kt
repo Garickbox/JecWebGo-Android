@@ -24,6 +24,14 @@ import coil.compose.AsyncImage
 import com.garickbox.jecwebgo.data.network.TmdbCache
 import com.garickbox.jecwebgo.util.PosterUtil
 import com.garickbox.jecwebgo.util.TitleUtil
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import com.garickbox.jecwebgo.ui.common.TvSupport
+import com.garickbox.jecwebgo.ui.common.tvFocusable
+import kotlinx.coroutines.delay
 
 private const val POSTER_BASE = "https://cdn.jsdelivr.net/gh/Garickbox/JecWebGo-Android@data/posters_tmdb/"
 
@@ -46,6 +54,16 @@ fun LoadingView(
     loadingNonce: Long = 0L,
     onCancel: () -> Unit
 ) {
+    val ctx = LocalContext.current
+    val isTv = remember { TvSupport.isTvUi(ctx) }
+    val cancelFocus = remember { FocusRequester() }
+    BackHandler(onBack = onCancel)
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            delay(80)
+            runCatching { cancelFocus.requestFocus() }
+        }
+    }
     val url = remember(poster) { PosterUtil.posterUrl(poster) }
 
     // O(1) match по предварительному индексу TmdbCache (0 мс на UI-потоке)
@@ -67,7 +85,7 @@ fun LoadingView(
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
 
             // ═══ 1. БОЛЬШОЙ ПОСТЕР (50% высоты экрана) ═══
-            Box(Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 400.dp)) {
+            Box(Modifier.fillMaxWidth().heightIn(min = if (isTv) 160.dp else 240.dp, max = if (isTv) 220.dp else 400.dp)) {
                 if (url.isNotBlank()) {
                     AsyncImage(
                         model = url,
@@ -225,7 +243,11 @@ fun LoadingView(
                 OutlinedButton(
                     onClick = onCancel,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .focusRequester(cancelFocus)
+                        .tvFocusable(cornerRadius = 8.dp)
                 ) { Text("Отменить", fontSize = 13.sp) }
                 Spacer(Modifier.height(16.dp))
             }

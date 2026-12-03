@@ -308,11 +308,11 @@ class MainActivity : ComponentActivity() {
                 val tvNavItems = remember {
                     listOf(
                         TvNavItem("home", "Главная", Icons.Filled.Home),
-                        TvNavItem("search", "Поиск", Icons.Filled.Search),
-                        TvNavItem("downloads", "Загрузки", Icons.Filled.Download),
-                        TvNavItem("settings", "Настройки", Icons.Filled.Settings),
-                        TvNavItem("about", "О нас", Icons.Filled.Info)
+                        TvNavItem("search", "Поиск", Icons.Filled.Search)
                     )
+                }
+                LaunchedEffect(isTvUi) {
+                    if (isTvUi && tvPageIdx !in 0..1) tvPageIdx = 0
                 }
                 val selectedTvRoute = if (inSubroute && subRoute != "player") (subRoute ?: pagerRoute) else pagerRoute
                 val effectiveBottomBarHeight = if (isTvUi) 0.dp else 56.dp
@@ -320,7 +320,11 @@ class MainActivity : ComponentActivity() {
                 val tvContentFocusRequester = remember { FocusRequester() }
                 val focusManager = LocalFocusManager.current
                 val jumpToTvContent: () -> Unit = {
-                    if (!runCatching { tvContentFocusRequester.requestFocus() }.getOrDefault(false)) {
+                    val ok = runCatching {
+                        tvContentFocusRequester.requestFocus()
+                        true
+                    }.getOrDefault(false)
+                    if (!ok) {
                         focusManager.moveFocus(FocusDirection.Down)
                     }
                 }
@@ -357,6 +361,10 @@ class MainActivity : ComponentActivity() {
                                 tvPageIdx = 0
                                 tvRefreshNonce++
                             },
+                            onOpenSettings = {
+                                nav.navigate("settings") { launchSingleTop = true }
+                            },
+                            settingsSelected = selectedTvRoute == "settings",
                             onMoveDown = jumpToTvContent
                         )
                     }
@@ -388,10 +396,16 @@ class MainActivity : ComponentActivity() {
                                         contentFocusRequester = tvContentFocusRequester,
                                         vm = searchVm
                                     )
-                                    2 -> DownloadScreenWin95(
-                                        vm = dlVm,
-                                        onNavigate = { route -> nav.navigate(route) { launchSingleTop = true } },
-                                        bottomBarHeight = 0.dp
+                                    else -> HomeScreen(
+                                        onOpenSearch = { q ->
+                                            pendingSearch = q
+                                            tvPageIdx = 1
+                                        },
+                                        tvRefreshNonce = tvRefreshNonce,
+                                        isTv = true,
+                                        isLowRam = tvLite,
+                                        contentFocusRequester = tvContentFocusRequester,
+                                        vm = homeVm
                                     )
                                 }
                             }

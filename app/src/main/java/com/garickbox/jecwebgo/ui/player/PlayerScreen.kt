@@ -55,6 +55,7 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun PlayerScreen(
@@ -168,16 +169,16 @@ private fun PlayerScreenImpl(
     var controlsVisible by remember { mutableStateOf(!isTv) }
     var keyActivityNonce by remember { mutableIntStateOf(0) }
     var remoteOsdNonce by remember { mutableIntStateOf(0) }
-    val rootFocusRequester = remember { FocusRequester() }
-
-    BackHandler {
-        if (isTv && controlsVisible) {
-            controlsVisible = false
-        } else {
-            TouchBlockerService.stop(context)
-            onBack()
-        }
+    val isLowRam = remember { TvSupport.isLowRam(context) }
+    val overscanPad = remember(isTv) {
+        if (isTv) TvSupport.overscanPaddingDp(runCatching { SettingsStore.load(context).tv_overscan_pct }.getOrDefault(0))
+        else 0.dp
     }
+    val rootFocusRequester = remember { FocusRequester() }
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var seekStreakCount by remember { mutableIntStateOf(0) }
+    var seekStreakDir by remember { mutableIntStateOf(0) }
+    var lastSeekMs by remember { mutableLongStateOf(0L) }
 
     val vlcView = remember {
         VLCVideoLayout(context).apply {
@@ -187,15 +188,15 @@ private fun PlayerScreenImpl(
             )
         }
     }
-    val libVLC = remember(hwMode) {
+    val libVLC = remember(hwMode, isLowRam) {
         LibVLC(context, arrayListOf(
             "--audio-time-stretch",
             "--audio-resampler=soxr",
             "--pitch-shift",
-            "--network-caching=15000",
+            if (isLowRam) "--network-caching=10000" else "--network-caching=15000",
             "--http-reconnect",
-            "--no-drop-late-frames",
-            "--no-skip-frames"
+            "--drop-late-frames",
+            "--skip-frames"
         ))
     }
     val mediaPlayer = remember(libVLC) { MediaPlayer(libVLC) }
@@ -242,6 +243,46 @@ private fun PlayerScreenImpl(
     var lockIconPulse by remember { mutableStateOf(false) }
     var restrictedSettingsDialog by remember { mutableStateOf(false) }
     val isInPip by PipState.isInPip
+
+    fun savePlaybackPositionNow() {
+        val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+        val snapPos = position
+        val snapDur = duration
+        if ((hash.isNotBlank() || localKey.isNotBlank()) && snapPos > 30_000L && snapDur > 0L) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    PlayLogStore.add(context, PlayLogEntry(
+                        "phone", mainTitle, logMagnet, hash,
+                        System.currentTimeMillis() / 1000, snapPos, snapDur
+                    ))
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun exitPlayer() {
+        TouchBlockerService.stop(context)
+        savePlaybackPositionNow()
+        onBack()
+    }
+
+    BackHandler {
+        if (isTv && controlsVisible) {
+            controlsVisible = false
+        } else if (isTv && firstFrameReady && !uiLocked) {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressMs <= 2500L) {
+                exitPlayer()
+            } else {
+                lastBackPressMs = now
+                gestureHint = "⬅ Нажмите «Назад» ещё раз для выхода"
+                gestureVisible = true
+                remoteOsdNonce++
+            }
+        } else {
+            exitPlayer()
+        }
+    }
 
     DisposableEffect(Unit) {
         val receiver = object : android.content.BroadcastReceiver() {
@@ -685,7 +726,7 @@ private fun PlayerScreenImpl(
                     addOption(":demux=avformat")
                     addOption(":no-seektable")
                 } else {
-                    addOption(":network-caching=15000")
+                    addOption(if (isLowRam) ":network-caching=10000" else ":network-caching=15000")
                 }
                 addOption(":file-caching=15000")
                 addOption(":start-time=0")
@@ -716,7 +757,11 @@ private fun PlayerScreenImpl(
 
         if (hash.isNotBlank() || localKey.isNotBlank()) {
             scope.launch {
-                delay(1500)
+                var waited = 0
+                while (waited < 15000 && (!firstFrameReady || duration <= 0L)) {
+                    delay(300)
+                    waited += 300
+                }
                 try {
                     val list = PlayLogStore.list(context)
                     val log = if (localKey.isNotBlank()) list.firstOrNull { it.magnet == localKey }
@@ -724,6 +769,10 @@ private fun PlayerScreenImpl(
                     else null
                     if (log != null && log.position > 60000 && duration > 0 && log.position < duration * 0.95) {
                         mediaPlayer.time = log.position
+                        position = log.position
+                        gestureHint = "⏩ Продолжение · ${formatTime(log.position)}"
+                        gestureVisible = true
+                        remoteOsdNonce++
                         android.util.Log.d("JecWeb", "resume from ${log.position}/$duration key=${localKey.ifBlank { hash }.take(8)}")
                     } else if (log != null) {
                         android.util.Log.d("JecWeb", "resume skip: pos=${log.position} dur=$duration")
@@ -768,9 +817,19 @@ private fun PlayerScreenImpl(
         }
     }
 
-    LaunchedEffect(firstFrameReady, currentUrl) {
+    LaunchedEffect(firstFrameReady, currentUrl, hwMode) {
         if (!firstFrameReady) {
-            delay(90000)
+            if (hwMode != "sw") {
+                delay(30000)
+                if (!firstFrameReady && isPlaying) {
+                    android.util.Log.w("JecWeb", "VLC first frame stuck 30s while playing in $hwMode -> fallback")
+                    onError()
+                    return@LaunchedEffect
+                }
+                delay(60000)
+            } else {
+                delay(90000)
+            }
             if (!firstFrameReady) {
                 android.util.Log.e("JecWeb", "VLC first frame timeout 90s, back")
                 onBack()
@@ -894,13 +953,29 @@ private fun PlayerScreenImpl(
         remoteOsdNonce++
     }
 
-    fun seekByRemote(deltaMs: Long, labelPrefix: String) {
+    fun seekByRemote(dir: Int) {
+        val now = System.currentTimeMillis()
+        if (dir != seekStreakDir || now - lastSeekMs > 1200L) {
+            seekStreakDir = dir
+            seekStreakCount = 1
+        } else {
+            seekStreakCount++
+        }
+        lastSeekMs = now
+        val stepSec = when {
+            seekStreakCount >= 8 -> 60
+            seekStreakCount >= 4 -> 30
+            else -> 10
+        }
+        val deltaMs = dir * stepSec * 1000L
         val cur = mediaPlayer.time.coerceAtLeast(0L)
         val maxDur = if (duration > 0L) duration else Long.MAX_VALUE
         val target = (cur + deltaMs).coerceIn(0L, maxDur)
         mediaPlayer.time = target
         position = target
-        showRemoteOsd("$labelPrefix · ${formatTime(target)}")
+        val arrow = if (dir < 0) "⏪ -${stepSec}с" else "⏩ +${stepSec}с"
+        val durSuffix = if (duration > 0L) " / ${formatTime(duration)}" else ""
+        showRemoteOsd("$arrow · ${formatTime(target)}$durSuffix")
     }
 
     Box(
@@ -937,12 +1012,16 @@ private fun PlayerScreenImpl(
                         showRemoteOsd("⏸ Пауза")
                         true
                     }
+                    AndroidKeyEvent.KEYCODE_MEDIA_STOP -> {
+                        exitPlayer()
+                        true
+                    }
                     AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        seekByRemote(-10_000L, "⏪ -10с")
+                        seekByRemote(-1)
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        seekByRemote(10_000L, "⏩ +10с")
+                        seekByRemote(1)
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_NEXT,
@@ -964,13 +1043,13 @@ private fun PlayerScreenImpl(
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (!controlsVisible) {
-                            seekByRemote(-10_000L, "⏪ -10с")
+                            seekByRemote(-1)
                             true
                         } else false
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (!controlsVisible) {
-                            seekByRemote(10_000L, "⏩ +10с")
+                            seekByRemote(1)
                             true
                         } else false
                     }
@@ -1035,7 +1114,8 @@ private fun PlayerScreenImpl(
                     mediaPlayer = mediaPlayer,
                     vlcView = vlcView,
                     isTv = isTv,
-                    onBack = { TouchBlockerService.stop(context); onBack() },
+                    overscanPad = overscanPad,
+                    onBack = { exitPlayer() },
                     onPlaybackRateChange = { playbackRate = it },
                     onOpenSpeedMenu = { speedMenuSheet = true },
                     onOpenSleepMenu = { sleepSheet = true },

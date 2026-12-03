@@ -45,6 +45,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import okhttp3.Request
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 
 data class TvNavItem(
     val id: String,
@@ -66,6 +68,8 @@ fun TvTopBar(
     selectedId: String,
     onSelect: (TvNavItem) -> Unit,
     onRefresh: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
+    settingsSelected: Boolean = false,
     onMoveDown: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -201,6 +205,33 @@ fun TvTopBar(
             contentAlignment = Alignment.Center
         ) {
             Text("🔄 Обновить", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Medium)
+        }
+
+        if (onOpenSettings != null) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .tvFocusable(
+                        focusedBorderColor = TvAccent,
+                        cornerRadius = 8.dp,
+                        borderWidth = 2.5.dp
+                    )
+                    .clip(TvTabShape)
+                    .background(if (settingsSelected) Color(0xFF1E3A4C) else Color(0xFF171B26))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOpenSettings
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Настройки",
+                    tint = if (settingsSelected) TvAccent else Color(0xFFB4BCD0),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

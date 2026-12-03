@@ -20,6 +20,18 @@ object PlayActions {
     private val bgScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
 
+    private suspend fun ensureTorrServerAlive(ctx: Context) {
+        if (!com.garickbox.jecwebgo.torrent.TorrServerLauncher.isAlive() || !TorrentRepository.isAlive()) {
+            com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Запуск TorrServer...")
+            com.garickbox.jecwebgo.torrent.TorrServerLauncher.start(ctx.applicationContext)
+            var wait = 0
+            while (wait < 6000 && !TorrentRepository.isAlive()) {
+                kotlinx.coroutines.delay(300)
+                wait += 300
+            }
+        }
+    }
+
     fun playPhone(ctx: Context, scope: CoroutineScope, magnet: String, title: String, poster: String = "", description: String = "") {
         if (magnet.isBlank()) {
             ctx.toast("Magnet пуст")
@@ -50,6 +62,7 @@ object PlayActions {
                 }
             }
 
+            ensureTorrServerAlive(ctx)
             val result = TorrentRepository.addWithFile(magnet)
             android.util.Log.d("JecWeb", "play_phone result hash=${result?.hash?.take(8)} idx=${result?.firstVideoIndex}")
             val hash: String
@@ -95,6 +108,7 @@ object PlayActions {
         bgScope.launch {
             try {
                 ctx.toast("Загрузка торрента…", Toast.LENGTH_SHORT)
+                ensureTorrServerAlive(ctx)
                 val video = findVideoFile(hash)
                 if (video == null) {
                     ctx.toast("Видеофайл не найден", Toast.LENGTH_LONG)

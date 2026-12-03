@@ -42,6 +42,10 @@ import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlinx.coroutines.delay
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
+import androidx.compose.ui.unit.Dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -61,6 +65,7 @@ internal fun BoxScope.PlayerControlsOverlay(
     mediaPlayer: MediaPlayer,
     vlcView: VLCVideoLayout,
     isTv: Boolean = false,
+    overscanPad: Dp = 0.dp,
     onBack: () -> Unit,
     onPlaybackRateChange: (Float) -> Unit,
     onOpenSpeedMenu: () -> Unit,
@@ -76,14 +81,23 @@ internal fun BoxScope.PlayerControlsOverlay(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     val playFocusRequester = remember { FocusRequester() }
+    var clockStr by remember { mutableStateOf("") }
     LaunchedEffect(isTv) {
-        if (isTv) runCatching { playFocusRequester.requestFocus() }
+        if (isTv) {
+            runCatching { playFocusRequester.requestFocus() }
+            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+            while (true) {
+                clockStr = fmt.format(Date())
+                delay(30_000L)
+            }
+        }
     }
 
     Row(
         Modifier.fillMaxWidth().align(Alignment.TopCenter)
-            .background(Color.Black.copy(alpha = 0.6f))
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(top = overscanPad, start = overscanPad, end = overscanPad)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -97,6 +111,15 @@ internal fun BoxScope.PlayerControlsOverlay(
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = 4.dp)
         )
+        if (isTv && clockStr.isNotBlank()) {
+            Text(
+                clockStr,
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        }
         Box(
             modifier = Modifier
                 .tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
@@ -168,7 +191,8 @@ internal fun BoxScope.PlayerControlsOverlay(
 
     Column(
         Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-            .background(Color.Black.copy(alpha = 0.65f))
+            .background(Color.Black.copy(alpha = 0.68f))
+            .padding(bottom = overscanPad, start = overscanPad, end = overscanPad)
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         val displayPosMs = if (isScrubbing && duration > 0) (scrubFraction * duration).toLong() else position
@@ -204,33 +228,32 @@ internal fun BoxScope.PlayerControlsOverlay(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val btnFocusMod = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
             if (showPrev) {
-                IconButton(onClick = onPrevSeries, modifier = btnFocusMod) {
+                IconButton(onClick = onPrevSeries, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = "Предыдущая", tint = Color.White)
                 }
             }
-            IconButton(onClick = { mediaPlayer.time = (mediaPlayer.time - 10000).coerceAtLeast(0) }, modifier = btnFocusMod) {
+            IconButton(onClick = { mediaPlayer.time = (mediaPlayer.time - 10000).coerceAtLeast(0) }, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                 Icon(Icons.Filled.Replay10, contentDescription = "-10с", tint = Color.White)
             }
             if (audioTracksCount > 1) {
-                IconButton(onClick = onOpenAudio, modifier = btnFocusMod) {
+                IconButton(onClick = onOpenAudio, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                     Icon(Icons.Filled.Audiotrack, contentDescription = "Аудио", tint = Color.White)
                 }
             }
             if (subTracksCount > 0) {
-                IconButton(onClick = onOpenSubs, modifier = btnFocusMod) {
+                IconButton(onClick = onOpenSubs, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                     Icon(Icons.Filled.Subtitles, contentDescription = "Субтитры", tint = Color.White)
                 }
             }
-            IconButton(onClick = onOpenSeries, modifier = btnFocusMod) {
+            IconButton(onClick = onOpenSeries, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                 Icon(Icons.Filled.VideoLibrary, contentDescription = "Серии", tint = Color.White)
             }
-            IconButton(onClick = { mediaPlayer.time = mediaPlayer.time + 10000 }, modifier = btnFocusMod) {
+            IconButton(onClick = { mediaPlayer.time = mediaPlayer.time + 10000 }, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                 Icon(Icons.Filled.Forward10, contentDescription = "+10с", tint = Color.White)
             }
             if (showNext) {
-                IconButton(onClick = onNextSeries, modifier = btnFocusMod) {
+                IconButton(onClick = onNextSeries, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "Следующая", tint = Color.White)
                 }
             }

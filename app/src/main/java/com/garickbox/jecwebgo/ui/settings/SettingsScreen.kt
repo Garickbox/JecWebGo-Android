@@ -38,6 +38,9 @@ import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.delay
 
 private val TvBg = Color(0xFF0A0D14)
 private val TvCardBg = Color(0xFF151923)
@@ -471,6 +474,11 @@ private fun TvSettingsContent(
 ) {
     val listState = rememberLazyListState()
     var editDialog by remember { mutableStateOf<TvEditField?>(null) }
+    val saveFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { saveFocus.requestFocus() }
+    }
 
     BackHandler(onBack = onCancel)
 
@@ -494,7 +502,7 @@ private fun TvSettingsContent(
             )
             Button(
                 onClick = onSave,
-                modifier = Modifier.height(40.dp).tvFocusable(cornerRadius = 8.dp)
+                modifier = Modifier.height(40.dp).focusRequester(saveFocus).tvFocusable(cornerRadius = 8.dp)
             ) {
                 Text("💾 Сохранить", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
