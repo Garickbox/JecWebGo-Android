@@ -18,6 +18,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Fetch TorrServer arm7 for 32-bit Android TV
+        run: |
+          mkdir -p app/src/main/jniLibs/armeabi-v7a
+          curl -fL --retry 3 -o app/src/main/jniLibs/armeabi-v7a/libtorrserver.so \
+            https://github.com/YouROK/TorrServer/releases/latest/download/TorrServer-android-arm7
+          chmod +x app/src/main/jniLibs/armeabi-v7a/libtorrserver.so
       - name: Build debug APK
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}

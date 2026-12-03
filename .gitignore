@@ -29,3 +29,6 @@ local.properties
 # Local LLM weights
 *.gguf
 Modelfile
+
+# Downloaded during CI for 32-bit Android TV
+app/src/main/jniLibs/armeabi-v7a/

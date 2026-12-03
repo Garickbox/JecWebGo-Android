@@ -17,7 +17,11 @@ import com.garickbox.jecwebgo.ui.ai.AiSheet
 import com.garickbox.jecwebgo.data.network.TmdbGenre
 import com.garickbox.jecwebgo.data.network.TmdbCategory
 import com.garickbox.jecwebgo.data.network.TmdbMovie
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import com.garickbox.jecwebgo.ui.common.DownloadFromMagnetFlow
+import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import kotlinx.coroutines.launch
@@ -66,6 +70,7 @@ fun SearchScreen(
     var sheetReq by remember { mutableStateOf<SheetReq?>(null) }
     var downloadFor by remember { mutableStateOf<SearchItem?>(null) }
     var castFor by remember { mutableStateOf<SearchItem?>(null) }
+    var quickCastMagnet by remember { mutableStateOf<String?>(null) }
     val onPlayPhone: (SearchItem) -> Unit = { item ->
         scope.launch {
             val (p, d) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -159,7 +164,31 @@ fun SearchScreen(
                     contentPadding = PaddingValues(bottom = 72.dp)
                 ) {
                     itemsIndexed(s.items, key = { idx, item -> "${item.magnet}_$idx" }) { _, item ->
-                        SearchCard(item, onPlayPhone, onDownload, onBookmark) { castFor = item }
+                        SearchCard(
+                            item = item,
+                            onPlayPhone = onPlayPhone,
+                            onDownload = onDownload,
+                            onBookmark = onBookmark,
+                            isCasting = quickCastMagnet == item.magnet,
+                            onCastTv = { targetItem ->
+                                if (quickCastMagnet == null) {
+                                    quickCastMagnet = targetItem.magnet
+                                    ctx.toast("📺 Запуск на ТВ...")
+                                    scope.launch {
+                                        val res = TvCastHelper.tryQuickCastSavedTarget(
+                                            ctx, targetItem.magnet, targetItem.title
+                                        )
+                                        quickCastMagnet = null
+                                        if (res != null && res.isSuccess) {
+                                            ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
+                                        } else {
+                                            castFor = targetItem
+                                        }
+                                    }
+                                }
+                            },
+                            onCastTvLongClick = { castFor = it }
+                        )
                     }
                 }
             }
@@ -195,13 +224,16 @@ fun SearchScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SearchCard(
     item: SearchItem,
     onPlayPhone: (SearchItem) -> Unit,
     onDownload: (SearchItem) -> Unit,
     onBookmark: (SearchItem) -> Unit,
-    onCastTv: (SearchItem) -> Unit = {}
+    isCasting: Boolean = false,
+    onCastTv: (SearchItem) -> Unit = {},
+    onCastTvLongClick: (SearchItem) -> Unit = onCastTv
 ) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(12.dp)) {
@@ -234,11 +266,25 @@ fun SearchCard(
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
                 ) { Text("⬇", fontSize = 16.sp, maxLines = 1) }
-                OutlinedButton(
-                    onClick = { onCastTv(item) },
-                    modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f),
-                    contentPadding = PaddingValues(0.dp)
-                ) { Text("📺", fontSize = 16.sp, maxLines = 1) }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = androidx.compose.ui.graphics.Color.Transparent,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f)
+                        .combinedClickable(
+                            enabled = !isCasting,
+                            onClick = { onCastTv(item) },
+                            onLongClick = { onCastTvLongClick(item) }
+                        )
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(if (isCasting) "⏳" else "📺", fontSize = 16.sp, maxLines = 1)
+                    }
+                }
                 OutlinedButton(
                     onClick = { onBookmark(item) },
                     modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f),

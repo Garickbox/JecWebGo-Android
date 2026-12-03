@@ -317,6 +317,34 @@ fun SettingsScreen(
                         SettingLabel("Lite фокус (без анимаций на слабом ТВ)")
                     }
                     SettingRow {
+                        Win95Checkbox(
+                            checked = s.tv_instant_cast,
+                            onToggle = { s = s.copy(tv_instant_cast = !s.tv_instant_cast) }
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        SettingLabel("1-клик запуск на запомненный ТВ")
+                    }
+                    if (s.tv_cast_kind.isNotBlank() || s.tv_dlna_name.isNotBlank()) {
+                        SettingRow {
+                            Text(
+                                "Запомнен ТВ: ${s.tv_dlna_name.ifBlank { s.tv_ip }} (${s.tv_cast_kind.uppercase()})",
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Win95Colors.Navy,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Win95Button(
+                                onClick = {
+                                    s = s.copy(tv_cast_kind = "", tv_dlna_control_url = "", tv_dlna_name = "")
+                                },
+                                modifier = Modifier.height(24.dp)
+                            ) {
+                                Text("Сбросить ТВ", fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                            }
+                        }
+                    }
+                    SettingRow {
                         Box(Modifier.width(140.dp)) {
                             SettingLabel("IP телевизора")
                         }

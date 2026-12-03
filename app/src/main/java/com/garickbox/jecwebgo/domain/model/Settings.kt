@@ -17,5 +17,9 @@ import kotlinx.serialization.Serializable
     val auto_russian_subs: Boolean = true,
     val tv_ui_mode: String = "auto",
     val tv_overscan_pct: Int = 0,
-    val tv_lite_mode: Boolean = false
+    val tv_lite_mode: Boolean = false,
+    val tv_cast_kind: String = "",
+    val tv_dlna_control_url: String = "",
+    val tv_dlna_name: String = "",
+    val tv_instant_cast: Boolean = true
 )

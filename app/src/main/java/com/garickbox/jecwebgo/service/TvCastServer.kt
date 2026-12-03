@@ -1,7 +1,12 @@
 package com.garickbox.jecwebgo.service
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import com.garickbox.jecwebgo.MainActivity
 import com.garickbox.jecwebgo.ui.common.PlayActions
 import kotlinx.coroutines.CoroutineScope
@@ -18,12 +23,14 @@ import java.nio.charset.StandardCharsets
 
 /**
  * Лёгкий LAN HTTP-приёмник (порт 8099) внутри TorrServerService:
- * позволяет телефону отправлять раздачу прямо на JecWeb Go на Android TV.
+ * позволяет телефону отправлять раздачу прямо в плеер JecWeb Go на Android TV ("кликнул — смотрю").
  */
 object TvCastServer {
     const val PORT = 8099
     private const val TAG = "TvCastServer"
     private const val MAX_BODY_BYTES = 262_144
+    private const val CAST_NOTIF_CH = "jecweb_tv_cast"
+    private const val CAST_NOTIF_ID = 8810
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     @Volatile private var running = false
@@ -123,14 +130,7 @@ object TvCastServer {
                     scope.launch(Dispatchers.Main) {
                         try {
                             PlayActions.playPhone(ctx, scope, magnet, title, poster, description)
-                            val launchIntent = Intent(ctx, MainActivity::class.java).apply {
-                                addFlags(
-                                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                                )
-                            }
-                            ctx.startActivity(launchIntent)
+                            bringPlayerToFront(ctx, title)
                         } catch (e: Exception) {
                             android.util.Log.e(TAG, "launch play fail: ${e.message}")
                         }
@@ -145,6 +145,40 @@ object TvCastServer {
                 android.util.Log.w(TAG, "client fail: ${e.message}")
                 runCatching { writeResponse(s, 500, "{\"ok\":false}") }
             }
+        }
+    }
+
+    private fun bringPlayerToFront(ctx: Context, title: String) {
+        val launchIntent = Intent(ctx, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+        runCatching { ctx.startActivity(launchIntent) }
+
+        // Резерв на случай блокировки background startActivity прошивкой Android TV
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CAST_NOTIF_CH, "Запуск на ТВ", NotificationManager.IMPORTANCE_HIGH)
+                )
+            }
+            val pi = PendingIntent.getActivity(ctx, 8099, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val notif = NotificationCompat.Builder(ctx, CAST_NOTIF_CH)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle("📺 Запуск на ТВ")
+                .setContentText(title)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setTimeoutAfter(8000L)
+                .setFullScreenIntent(pi, true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(CAST_NOTIF_ID, notif)
+        } catch (_: Exception) {
         }
     }
 

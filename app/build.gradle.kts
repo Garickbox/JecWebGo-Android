@@ -12,7 +12,7 @@ android {
         versionCode = ((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt())
         versionName = "0.2-mvp"
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
     signingConfigs {

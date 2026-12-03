@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,9 +38,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.garickbox.jecwebgo.data.store.SettingsStore
-import com.garickbox.jecwebgo.ui.common.DiscoveredTvHost
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
-import com.garickbox.jecwebgo.ui.common.TvSupport
+import com.garickbox.jecwebgo.ui.common.TvTarget
+import com.garickbox.jecwebgo.ui.common.TvTargetKind
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.launch
@@ -56,11 +57,27 @@ fun TvCastDialog(
     val scope = rememberCoroutineScope()
     val saved = remember { SettingsStore.load(ctx) }
     var tvIp by remember { mutableStateOf(saved.tv_ip) }
-    var scanning by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(true) }
     var sending by remember { mutableStateOf(false) }
-    var discovered by remember { mutableStateOf<List<DiscoveredTvHost>>(emptyList()) }
-    var statusText by remember { mutableStateOf<String?>(null) }
-    val localIp = remember { TvSupport.localLanIp() }
+    var targets by remember { mutableStateOf<List<TvTarget>>(emptyList()) }
+    var statusText by remember { mutableStateOf<String?>("Поиск ТВ и DLNA-устройств в Wi-Fi...") }
+
+    suspend fun runScan() {
+        scanning = true
+        statusText = "Поиск JecWeb TV, DLNA и Kodi в сети..."
+        val found = TvCastHelper.discoverTargets()
+        targets = found
+        scanning = false
+        statusText = if (found.isNotEmpty()) {
+            "Нажмите на устройство — воспроизведение начнётся сразу"
+        } else {
+            "ТВ не найдены автоматически. Укажите IP с JecWeb TV / DLNA / Kodi или используйте системный Cast."
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runScan()
+    }
 
     Dialog(onDismissRequest = { if (!sending) onDismiss() }) {
         Card(
@@ -70,7 +87,7 @@ fun TvCastDialog(
             shape = RoundedCornerShape(14.dp)
         ) {
             Column(Modifier.padding(16.dp)) {
-                Text("📺 Отправить на Android TV", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("📺 Смотреть сразу на ТВ", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     title,
@@ -79,20 +96,57 @@ fun TvCastDialog(
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (!localIp.isNullOrBlank()) {
+
+                if (targets.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Доступные ТВ (нажмите для мгновенного запуска):", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        "IP этого устройства: $localIp",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    targets.take(6).forEach { target ->
+                        val badge = when (target.kind) {
+                            TvTargetKind.JECWEB -> "JecWeb TV · сразу в плеер"
+                            TvTargetKind.DLNA -> "DLNA · сразу на экран ТВ"
+                            TvTargetKind.KODI -> "Kodi · сразу в плеер"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF00A0D0).copy(alpha = 0.16f))
+                                .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.02f)
+                                .clickable(enabled = !sending) {
+                                    sending = true
+                                    tvIp = target.ip
+                                    statusText = "Запускаем поток на ${target.name}..."
+                                    scope.launch {
+                                        val res = TvCastHelper.castToTarget(
+                                            ctx, target, magnet, title, poster, description
+                                        )
+                                        sending = false
+                                        res.onSuccess { msg ->
+                                            ctx.toast(msg)
+                                            onDismiss()
+                                        }.onFailure { err ->
+                                            statusText = err.message ?: "Ошибка запуска на ТВ"
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("▶ ${target.name}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("${target.ip} · $badge", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = tvIp,
                     onValueChange = { tvIp = it.trim() },
-                    label = { Text("IP адрес ТВ (JecWeb TV / TorrServer)") },
+                    label = { Text("IP телевизора вручную") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -106,19 +160,7 @@ fun TvCastDialog(
                     OutlinedButton(
                         onClick = {
                             if (scanning || sending) return@OutlinedButton
-                            scanning = true
-                            statusText = "Поиск ТВ в локальной сети..."
-                            scope.launch {
-                                val found = TvCastHelper.discoverTvHosts()
-                                discovered = found
-                                scanning = false
-                                if (found.isNotEmpty()) {
-                                    tvIp = found.first().ip
-                                    statusText = "Найдено устройств: ${found.size}"
-                                } else {
-                                    statusText = "Устройства с :8099/:8090 не найдены. Убедитесь, что ТВ в той же Wi-Fi сети."
-                                }
-                            }
+                            scope.launch { runScan() }
                         },
                         enabled = !scanning && !sending,
                         modifier = Modifier
@@ -126,26 +168,24 @@ fun TvCastDialog(
                             .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        Text(if (scanning) "⏳ Поиск..." else "🔍 Найти ТВ", fontSize = 12.sp)
+                        Text(if (scanning) "⏳ Поиск..." else "🔄 Найти ТВ", fontSize = 12.sp)
                     }
 
                     Button(
                         onClick = {
                             if (sending || scanning) return@Button
                             sending = true
-                            statusText = "Отправка на $tvIp..."
+                            statusText = "Подключение и запуск на $tvIp..."
                             scope.launch {
-                                val cur = SettingsStore.load(ctx)
-                                if (tvIp.isNotBlank() && cur.tv_ip != tvIp) {
-                                    SettingsStore.save(ctx, cur.copy(tv_ip = tvIp))
-                                }
-                                val res = TvCastHelper.sendToTv(tvIp, magnet, title, poster, description)
+                                val res = TvCastHelper.castByIp(
+                                    ctx, tvIp, magnet, title, poster, description
+                                )
                                 sending = false
                                 res.onSuccess { msg ->
                                     ctx.toast(msg)
                                     onDismiss()
                                 }.onFailure { err ->
-                                    statusText = err.message ?: "Ошибка отправки на ТВ"
+                                    statusText = err.message ?: "Ошибка запуска на ТВ"
                                 }
                             }
                         },
@@ -155,37 +195,7 @@ fun TvCastDialog(
                             .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        Text("📺 На ТВ", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                if (discovered.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text("Найдено в сети:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    discovered.take(4).forEach { host ->
-                        val badge = when {
-                            host.isJecWebTv -> "JecWeb TV (:8099)"
-                            host.hasTorrServer -> "TorrServer (:8090)"
-                            else -> "LAN"
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (host.ip == tvIp) Color(0xFF00A0D0).copy(alpha = 0.2f)
-                                    else MaterialTheme.colorScheme.surfaceVariant
-                                )
-                                .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.01f)
-                                .clickable { tvIp = host.ip }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(host.ip, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(badge, fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
-                        }
+                        Text("▶ На ТВ", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -194,7 +204,7 @@ fun TvCastDialog(
                     onClick = {
                         if (sending) return@Button
                         sending = true
-                        statusText = "Подготовка LAN-потока..."
+                        statusText = "Подготовка HTTP-потока с телефона..."
                         scope.launch {
                             val res = TvCastHelper.openExternalCast(ctx, magnet, title)
                             sending = false
@@ -211,7 +221,7 @@ fun TvCastDialog(
                         .fillMaxWidth()
                         .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f)
                 ) {
-                    Text("📡 Передать через DLNA / Web Video Caster / VLC", fontSize = 11.sp)
+                    Text("📡 Системный Cast / Web Video Caster / VLC", fontSize = 11.sp)
                 }
 
                 if (sending || scanning) {

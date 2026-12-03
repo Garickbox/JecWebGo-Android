@@ -3,8 +3,11 @@ package com.garickbox.jecwebgo.ui.home
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -40,6 +43,7 @@ import com.garickbox.jecwebgo.data.download.DownloadRepository
 import com.garickbox.jecwebgo.data.download.DownloadRequest
 import com.garickbox.jecwebgo.data.network.TorrentItem
 import com.garickbox.jecwebgo.ui.common.PlayActions
+import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.util.MagnetUtil
@@ -226,6 +230,7 @@ private fun GroupCard(g: GroupedTorrent, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DetailsDialog(
     g: GroupedTorrent,
@@ -239,6 +244,7 @@ private fun DetailsDialog(
     var filesFor by remember { mutableStateOf<List<TorrentFile>>(emptyList()) }
     var loadingFiles by remember { mutableStateOf(false) }
     var castTarget by remember { mutableStateOf<TorrentItem?>(null) }
+    var quickCastMagnet by remember { mutableStateOf<String?>(null) }
 
     castTarget?.let { item ->
         TvCastDialog(
@@ -329,12 +335,42 @@ private fun DetailsDialog(
                                 Text("▶", fontSize = 14.sp)
                             }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(
-                                onClick = { castTarget = item },
-                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
-                                contentPadding = PaddingValues(0.dp)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.Transparent,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .width(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f)
+                                    .combinedClickable(
+                                        enabled = quickCastMagnet == null,
+                                        onClick = {
+                                            quickCastMagnet = item.magnet
+                                            ctx.toast("📺 Запуск на ТВ...")
+                                            scope.launch {
+                                                val res = TvCastHelper.tryQuickCastSavedTarget(
+                                                    ctx, item.magnet, item.title, item.poster, item.description
+                                                )
+                                                quickCastMagnet = null
+                                                if (res != null && res.isSuccess) {
+                                                    ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
+                                                    onClose()
+                                                } else {
+                                                    castTarget = item
+                                                }
+                                            }
+                                        },
+                                        onLongClick = { castTarget = item }
+                                    )
                             ) {
-                                Text("📺", fontSize = 14.sp)
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        if (quickCastMagnet == item.magnet) "⏳" else "📺",
+                                        fontSize = 14.sp
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(4.dp))
                             OutlinedButton(

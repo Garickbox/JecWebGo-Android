@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.garickbox.jecwebgo.data.network.HttpClient
+import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.domain.TorrentRepository
 import com.garickbox.jecwebgo.domain.model.Settings
 import com.garickbox.jecwebgo.util.MagnetUtil
@@ -35,10 +36,18 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.StringReader
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.net.URI
+import java.nio.charset.StandardCharsets
 
 object TvSupport {
     fun isTvHardware(ctx: Context): Boolean {
@@ -129,15 +138,24 @@ fun Modifier.tvFocusable(
         )
 }
 
-data class DiscoveredTvHost(
+enum class TvTargetKind {
+    JECWEB,
+    DLNA,
+    KODI
+}
+
+data class TvTarget(
+    val id: String,
+    val name: String,
     val ip: String,
-    val isJecWebTv: Boolean,
-    val hasTorrServer: Boolean
+    val kind: TvTargetKind,
+    val controlUrl: String = ""
 )
 
 object TvCastHelper {
-    private val castClient = HttpClient.newDerivedClient(connectSec = 3, readSec = 8, writeSec = 5)
+    private val castClient = HttpClient.newDerivedClient(connectSec = 2, readSec = 8, writeSec = 5)
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val xmlMedia = "text/xml; charset=utf-8".toMediaType()
 
     private fun probePort(ip: String, port: Int, timeoutMs: Int): Boolean {
         return try {
@@ -150,85 +168,451 @@ object TvCastHelper {
         }
     }
 
-    suspend fun discoverTvHosts(): List<DiscoveredTvHost> = withContext(Dispatchers.IO) {
-        val localIp = TvSupport.localLanIp() ?: return@withContext emptyList()
-        val prefix = localIp.substringBeforeLast(".", "")
-        if (prefix.isBlank()) return@withContext emptyList()
-
-        val sem = Semaphore(32)
-        coroutineScope {
-            val jobs = (1..254).mapNotNull { host ->
-                val ip = "$prefix.$host"
-                if (ip == localIp) null
-                else async(Dispatchers.IO) {
-                    sem.withPermit {
-                        val jecTv = probePort(ip, 8099, 260)
-                        val torr = if (jecTv) true else probePort(ip, 8090, 220)
-                        if (jecTv || torr) DiscoveredTvHost(ip, jecTv, torr) else null
-                    }
-                }
-            }
-            jobs.mapNotNull { it.await() }
-                .sortedWith(compareByDescending<DiscoveredTvHost> { it.isJecWebTv }.thenBy { it.ip })
+    private fun isUrlHostAlive(urlStr: String, timeoutMs: Int = 350): Boolean {
+        return try {
+            val uri = URI(urlStr)
+            val host = uri.host ?: return false
+            val port = if (uri.port > 0) uri.port else 80
+            probePort(host, port, timeoutMs)
+        } catch (_: Exception) {
+            false
         }
     }
 
-    suspend fun sendToTv(
-        tvIp: String,
+    private fun isJecWebTvAlive(ip: String): Boolean {
+        if (!probePort(ip, 8099, 260)) return false
+        return try {
+            val req = Request.Builder().url("http://$ip:8099/ping").get().build()
+            castClient.newCall(req).execute().use { resp ->
+                resp.code in 200..299 && (resp.body?.string()?.contains("JecWebGo") == true)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isKodiAlive(ip: String): Boolean {
+        if (!probePort(ip, 8080, 220)) return false
+        return try {
+            val req = Request.Builder()
+                .url("http://$ip:8080/jsonrpc")
+                .post("""{"jsonrpc":"2.0","method":"JSONRPC.Ping","id":1}""".toRequestBody(jsonMedia))
+                .build()
+            castClient.newCall(req).execute().use { resp ->
+                resp.code in 200..299 && (resp.body?.string()?.contains("pong") == true)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Параллельный поиск устройств, которые МОГУТ СРАЗУ ПРОИГРАТЬ поток:
+     * 1) JecWeb Go на Android TV (:8099)
+     * 2) DLNA / UPnP Smart TV и ТВ-приставки (SSDP AVTransport:1)
+     * 3) Kodi Media Center (:8080)
+     */
+    suspend fun discoverTargets(): List<TvTarget> = withContext(Dispatchers.IO) {
+        val localIp = TvSupport.localLanIp()
+        val prefix = localIp?.substringBeforeLast(".", "") ?: ""
+
+        coroutineScope {
+            val dlnaDeferred = async(Dispatchers.IO) { discoverDlnaRenderers() }
+            val lanDeferred = async(Dispatchers.IO) {
+                if (prefix.isBlank()) emptyList()
+                else {
+                    val sem = Semaphore(40)
+                    (1..254).mapNotNull { host ->
+                        val ip = "$prefix.$host"
+                        if (ip == localIp) null
+                        else async(Dispatchers.IO) {
+                            sem.withPermit {
+                                val found = mutableListOf<TvTarget>()
+                                if (isJecWebTvAlive(ip)) {
+                                    found.add(TvTarget("jecweb|$ip", "JecWeb TV ($ip)", ip, TvTargetKind.JECWEB))
+                                }
+                                if (isKodiAlive(ip)) {
+                                    found.add(TvTarget("kodi|$ip", "Kodi ($ip)", ip, TvTargetKind.KODI))
+                                }
+                                found
+                            }
+                        }
+                    }.flatMap { it.await() }
+                }
+            }
+
+            val all = (lanDeferred.await() + dlnaDeferred.await())
+                .distinctBy { it.id }
+                .sortedWith(
+                    compareBy<TvTarget> {
+                        when (it.kind) {
+                            TvTargetKind.JECWEB -> 0
+                            TvTargetKind.DLNA -> 1
+                            TvTargetKind.KODI -> 2
+                        }
+                    }.thenBy { it.name.lowercase() }
+                )
+            all
+        }
+    }
+
+    private suspend fun discoverDlnaRenderers(): List<TvTarget> = withContext(Dispatchers.IO) {
+        val locations = linkedSetOf<String>()
+        try {
+            val queries = listOf(
+                "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n",
+                "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n"
+            )
+            val mcastAddr = InetAddress.getByName("239.255.255.250")
+            DatagramSocket().use { sock ->
+                sock.soTimeout = 300
+                for (q in queries) {
+                    val bytes = q.toByteArray(StandardCharsets.US_ASCII)
+                    val pkt = DatagramPacket(bytes, bytes.size, mcastAddr, 1900)
+                    runCatching { sock.send(pkt) }
+                }
+                val buf = ByteArray(4096)
+                val deadline = System.currentTimeMillis() + 1100L
+                while (System.currentTimeMillis() < deadline) {
+                    try {
+                        val resp = DatagramPacket(buf, buf.size)
+                        sock.receive(resp)
+                        val txt = String(resp.data, 0, resp.length, StandardCharsets.UTF_8)
+                        txt.lineSequence().forEach { line ->
+                            if (line.startsWith("LOCATION:", ignoreCase = true)) {
+                                val loc = line.substringAfter(':').trim()
+                                if (loc.startsWith("http", ignoreCase = true)) locations.add(loc)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // socket receive timeout slice; continue until deadline
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        if (locations.isEmpty()) return@withContext emptyList()
+        val sem = Semaphore(10)
+        coroutineScope {
+            locations.map { loc ->
+                async(Dispatchers.IO) {
+                    sem.withPermit { parseDlnaDevice(loc) }
+                }
+            }.mapNotNull { it.await() }
+        }
+    }
+
+    private fun parseDlnaDevice(locationUrl: String): TvTarget? {
+        return try {
+            val req = Request.Builder().url(locationUrl).get().build()
+            val xml = castClient.newCall(req).execute().use { resp ->
+                if (resp.code !in 200..299) return null
+                resp.body?.string().orEmpty()
+            }
+            if (xml.isBlank()) return null
+
+            val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }
+            val parser = factory.newPullParser().apply { setInput(StringReader(xml)) }
+
+            var friendlyName = ""
+            var inService = false
+            var curServiceType = ""
+            var curControlUrl = ""
+            var avControlUrl = ""
+            var curTag = ""
+
+            var ev = parser.eventType
+            while (ev != XmlPullParser.END_DOCUMENT) {
+                when (ev) {
+                    XmlPullParser.START_TAG -> {
+                        curTag = parser.name.lowercase()
+                        if (curTag == "service") {
+                            inService = true
+                            curServiceType = ""
+                            curControlUrl = ""
+                        }
+                    }
+                    XmlPullParser.TEXT -> {
+                        val txt = parser.text?.trim().orEmpty()
+                        if (txt.isNotEmpty()) {
+                            if (curTag == "friendlyname" && friendlyName.isBlank()) {
+                                friendlyName = txt
+                            } else if (inService && curTag == "servicetype") {
+                                curServiceType = txt
+                            } else if (inService && curTag == "controlurl") {
+                                curControlUrl = txt
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        val endName = parser.name.lowercase()
+                        if (endName == "service") {
+                            if (curServiceType.contains("AVTransport", ignoreCase = true) && curControlUrl.isNotBlank()) {
+                                avControlUrl = curControlUrl
+                            }
+                            inService = false
+                        }
+                        curTag = ""
+                    }
+                }
+                ev = parser.next()
+            }
+
+            if (avControlUrl.isBlank()) return null
+            val resolvedControl = URI(locationUrl).resolve(avControlUrl).toString()
+            val hostIp = URI(locationUrl).host ?: return null
+            TvTarget(
+                id = "dlna|$resolvedControl",
+                name = friendlyName.ifBlank { "Smart TV ($hostIp)" },
+                ip = hostIp,
+                kind = TvTargetKind.DLNA,
+                controlUrl = resolvedControl
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun xmlEscape(s: String): String = buildString(s.length + 16) {
+        for (ch in s) {
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private suspend fun prepareLocalStream(magnet: String): Result<Triple<String, String, String>> {
+        val lanIp = TvSupport.localLanIp()
+            ?: return Result.failure(IllegalStateException("Нет Wi-Fi/LAN IP для передачи потока на ТВ"))
+        val added = TorrentRepository.addWithFile(magnet)
+        val hash = added?.hash ?: MagnetUtil.hashOf(magnet)
+        val idx = added?.firstVideoIndex ?: 1
+        val fname = added?.firstVideoName ?: ""
+        if (hash.isBlank()) {
+            return Result.failure(IllegalStateException("TorrServer на телефоне не смог открыть торрент"))
+        }
+        runCatching { TorrentRepository.waitReadyWarm(hash, idx, 3500L) }
+        val streamUrl = "http://$lanIp:8090/stream?link=$hash&index=$idx&play"
+        return Result.success(Triple(streamUrl, fname, hash))
+    }
+
+    private fun sendDlnaSetAndPlay(controlUrl: String, streamUrl: String, title: String, fileName: String): Boolean {
+        val mime = when (fileName.substringAfterLast(".", "").lowercase()) {
+            "mkv" -> "video/x-matroska"
+            "avi" -> "video/x-msvideo"
+            "webm" -> "video/webm"
+            "ts", "m2ts" -> "video/mp2t"
+            else -> "video/mp4"
+        }
+        val escUrl = xmlEscape(streamUrl)
+        val escTitle = xmlEscape(title.ifBlank { "Video" })
+        val didl = """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>$escTitle</dc:title><upnp:class>object.item.videoItem.movie</upnp:class><res protocolInfo="http-get:*:$mime:*">$escUrl</res></item></DIDL-Lite>"""
+
+        fun soapCall(action: String, innerBody: String): Boolean {
+            val envelope = """<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>$innerBody</s:Body></s:Envelope>"""
+            val req = Request.Builder()
+                .url(controlUrl)
+                .header("SOAPACTION", "\"urn:schemas-upnp-org:service:AVTransport:1#$action\"")
+                .post(envelope.toRequestBody(xmlMedia))
+                .build()
+            return try {
+                castClient.newCall(req).execute().use { it.code in 200..299 }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        val setWithMeta = """<u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><CurrentURI>$escUrl</CurrentURI><CurrentURIMetaData>${xmlEscape(didl)}</CurrentURIMetaData></u:SetAVTransportURI>"""
+        val setPlain = """<u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><CurrentURI>$escUrl</CurrentURI><CurrentURIMetaData></CurrentURIMetaData></u:SetAVTransportURI>"""
+        if (!soapCall("SetAVTransportURI", setWithMeta) && !soapCall("SetAVTransportURI", setPlain)) {
+            return false
+        }
+        val playBody = """<u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play>"""
+        return soapCall("Play", playBody)
+    }
+
+    /**
+     * Мгновенный запуск потока на выбранном ТВ (никакого ручного поиска в TorrServer):
+     * JECWEB -> запускает плеер в JecWeb Go на ТВ;
+     * DLNA -> сразу отправляет HTTP-поток и нажимает Play на Smart TV;
+     * KODI -> сразу запускает поток fullscreen в Kodi.
+     */
+    suspend fun castToTarget(
+        ctx: Context,
+        target: TvTarget,
         magnet: String,
         title: String,
         poster: String = "",
         description: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
-        val ip = tvIp.trim()
-        if (ip.isBlank()) return@withContext Result.failure(IllegalArgumentException("Укажите IP адрес ТВ"))
         if (magnet.isBlank()) return@withContext Result.failure(IllegalArgumentException("Magnet-ссылка пуста"))
 
-        // 1) Прямая отправка в JecWeb Go на Android TV (порт 8099)
-        try {
-            val payload = JSONObject().apply {
-                put("magnet", magnet)
-                put("title", title)
-                put("poster", poster)
-                put("description", description)
-            }.toString()
-            val req = Request.Builder()
-                .url("http://$ip:8099/play")
-                .post(payload.toRequestBody(jsonMedia))
-                .build()
-            castClient.newCall(req).execute().use { resp ->
-                if (resp.code in 200..299) {
-                    return@withContext Result.success("Открыто на JecWeb TV ($ip)")
+        when (target.kind) {
+            TvTargetKind.JECWEB -> {
+                val payload = JSONObject().apply {
+                    put("magnet", magnet)
+                    put("title", title)
+                    put("poster", poster)
+                    put("description", description)
+                }.toString()
+                try {
+                    val req = Request.Builder()
+                        .url("http://${target.ip}:8099/play")
+                        .post(payload.toRequestBody(jsonMedia))
+                        .build()
+                    castClient.newCall(req).execute().use { resp ->
+                        if (resp.code in 200..299) {
+                            saveRememberedTarget(ctx, target)
+                            return@withContext Result.success("▶ Запущено на ${target.name}")
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                Result.failure(IllegalStateException("${target.name} не ответил на :8099"))
+            }
+
+            TvTargetKind.DLNA -> {
+                val prep = prepareLocalStream(magnet).getOrElse { return@withContext Result.failure(it) }
+                val (streamUrl, fname, _) = prep
+                val ok = sendDlnaSetAndPlay(target.controlUrl, streamUrl, title, fname)
+                if (ok) {
+                    saveRememberedTarget(ctx, target)
+                    Result.success("▶ Поток запущен на ${target.name}")
+                } else {
+                    Result.failure(IllegalStateException("ТВ ${target.name} отклонил DLNA-поток (проверьте формат или используйте «Системный Cast / Плеер»)"))
                 }
             }
-        } catch (_: Exception) {
-        }
 
-        // 2) Fallback: TorrServer на ТВ (порт 8090) — добавляем торрент в библиотеку ТВ
-        try {
-            val enriched = MagnetUtil.enrich(magnet)
-            val payload = JSONObject().apply {
-                put("action", "add")
-                put("link", enriched)
-                put("title", title)
-                put("poster", poster)
-                put("save_to_db", true)
-            }.toString()
-            val req = Request.Builder()
-                .url("http://$ip:8090/torrents")
-                .post(payload.toRequestBody(jsonMedia))
-                .build()
-            castClient.newCall(req).execute().use { resp ->
-                if (resp.code in 200..299) {
-                    return@withContext Result.success("Добавлено на TorrServer ТВ ($ip:8090)")
+            TvTargetKind.KODI -> {
+                val prep = prepareLocalStream(magnet).getOrElse { return@withContext Result.failure(it) }
+                val (streamUrl, _, _) = prep
+                val payload = JSONObject().apply {
+                    put("jsonrpc", "2.0")
+                    put("id", 1)
+                    put("method", "Player.Open")
+                    put("params", JSONObject().apply {
+                        put("item", JSONObject().apply {
+                            put("file", streamUrl)
+                        })
+                    })
+                }.toString()
+                val ok = try {
+                    val req = Request.Builder()
+                        .url("http://${target.ip}:8080/jsonrpc")
+                        .post(payload.toRequestBody(jsonMedia))
+                        .build()
+                    castClient.newCall(req).execute().use { it.code in 200..299 }
+                } catch (_: Exception) {
+                    false
+                }
+                if (ok) {
+                    saveRememberedTarget(ctx, target)
+                    Result.success("▶ Поток запущен в Kodi (${target.ip})")
+                } else {
+                    Result.failure(IllegalStateException("Kodi (${target.ip}:8080) не запустил поток"))
                 }
             }
-        } catch (_: Exception) {
         }
+    }
 
+    /**
+     * Отправка по введённому вручную IP:
+     * проверяем JecWeb TV (:8099), Kodi (:8080), и DLNA-рендерер на этом IP — чтобы СРАЗУ стримить на экран ТВ.
+     */
+    suspend fun castByIp(
+        ctx: Context,
+        ipInput: String,
+        magnet: String,
+        title: String,
+        poster: String = "",
+        description: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val ip = ipInput.trim()
+        if (ip.isBlank()) return@withContext Result.failure(IllegalArgumentException("Укажите IP телевизора"))
+
+        if (isJecWebTvAlive(ip)) {
+            return@withContext castToTarget(
+                ctx, TvTarget("jecweb|$ip", "JecWeb TV ($ip)", ip, TvTargetKind.JECWEB),
+                magnet, title, poster, description
+            )
+        }
+        val dlnaOnIp = discoverDlnaRenderers().firstOrNull { it.ip == ip }
+        if (dlnaOnIp != null) {
+            return@withContext castToTarget(ctx, dlnaOnIp, magnet, title, poster, description)
+        }
+        if (isKodiAlive(ip)) {
+            return@withContext castToTarget(
+                ctx, TvTarget("kodi|$ip", "Kodi ($ip)", ip, TvTargetKind.KODI),
+                magnet, title, poster, description
+            )
+        }
         Result.failure(
-            IllegalStateException("ТВ $ip не отвечает на :8099 (JecWeb TV) и :8090 (TorrServer). Откройте JecWeb Go на ТВ или проверьте IP.")
+            IllegalStateException("На $ip не найден активный плеер (JecWeb TV :8099, DLNA или Kodi :8080). Откройте JecWeb Go на ТВ или выберите DLNA-ТВ из списка.")
         )
+    }
+
+    fun saveRememberedTarget(ctx: Context, target: TvTarget) {
+        val cur = SettingsStore.load(ctx)
+        val kindStr = when (target.kind) {
+            TvTargetKind.JECWEB -> "jecweb"
+            TvTargetKind.DLNA -> "dlna"
+            TvTargetKind.KODI -> "kodi"
+        }
+        SettingsStore.save(
+            ctx,
+            cur.copy(
+                tv_ip = target.ip,
+                tv_cast_kind = kindStr,
+                tv_dlna_control_url = if (target.kind == TvTargetKind.DLNA) target.controlUrl else "",
+                tv_dlna_name = target.name
+            )
+        )
+    }
+
+    /**
+     * «Кликнул — смотрю»: если ТВ уже запомнен и сейчас в сети — сразу запускает фильм на ТВ.
+     * Возвращает null, если ТВ ещё не выбран или не отвечает (тогда открывается TvCastDialog).
+     */
+    suspend fun tryQuickCastSavedTarget(
+        ctx: Context,
+        magnet: String,
+        title: String,
+        poster: String = "",
+        description: String = ""
+    ): Result<String>? = withContext(Dispatchers.IO) {
+        val s = SettingsStore.load(ctx)
+        if (!s.tv_instant_cast || s.tv_cast_kind.isBlank()) return@withContext null
+
+        val target = when (s.tv_cast_kind) {
+            "dlna" -> {
+                if (s.tv_dlna_control_url.isBlank() || !isUrlHostAlive(s.tv_dlna_control_url)) return@withContext null
+                TvTarget(
+                    id = "dlna|${s.tv_dlna_control_url}",
+                    name = s.tv_dlna_name.ifBlank { "Smart TV (${s.tv_ip})" },
+                    ip = s.tv_ip,
+                    kind = TvTargetKind.DLNA,
+                    controlUrl = s.tv_dlna_control_url
+                )
+            }
+            "kodi" -> {
+                if (s.tv_ip.isBlank() || !isKodiAlive(s.tv_ip)) return@withContext null
+                TvTarget("kodi|${s.tv_ip}", s.tv_dlna_name.ifBlank { "Kodi (${s.tv_ip})" }, s.tv_ip, TvTargetKind.KODI)
+            }
+            "jecweb" -> {
+                if (s.tv_ip.isBlank() || !isJecWebTvAlive(s.tv_ip)) return@withContext null
+                TvTarget("jecweb|${s.tv_ip}", s.tv_dlna_name.ifBlank { "JecWeb TV (${s.tv_ip})" }, s.tv_ip, TvTargetKind.JECWEB)
+            }
+            else -> return@withContext null
+        }
+
+        val res = castToTarget(ctx, target, magnet, title, poster, description)
+        if (res.isSuccess) res else null
     }
 
     suspend fun openExternalCast(
@@ -237,24 +621,15 @@ object TvCastHelper {
         title: String
     ): Result<String> = withContext(Dispatchers.IO) {
         if (magnet.isBlank()) return@withContext Result.failure(IllegalArgumentException("Magnet-ссылка пуста"))
-        val lanIp = TvSupport.localLanIp()
-            ?: return@withContext Result.failure(IllegalStateException("Нет Wi-Fi/LAN IP для отдачи потока в сеть"))
-
-        val added = TorrentRepository.addWithFile(magnet)
-        val hash = added?.hash ?: MagnetUtil.hashOf(magnet)
-        val idx = added?.firstVideoIndex ?: 1
-        if (hash.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("TorrServer не смог открыть торрент"))
-        }
-
-        val streamUrl = "http://$lanIp:8090/stream?link=$hash&index=$idx&play"
+        val prep = prepareLocalStream(magnet).getOrElse { return@withContext Result.failure(it) }
+        val streamUrl = prep.first
         withContext(Dispatchers.Main) {
             val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(Uri.parse(streamUrl), "video/*")
                 putExtra("title", title)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val chooser = Intent.createChooser(viewIntent, "Передать поток на ТВ / внешний плеер").apply {
+            val chooser = Intent.createChooser(viewIntent, "Передать поток на ТВ / внешний Cast").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             ctx.startActivity(chooser)
