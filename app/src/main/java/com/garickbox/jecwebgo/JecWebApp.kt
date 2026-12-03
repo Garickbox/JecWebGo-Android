@@ -11,6 +11,8 @@ import coil.request.ErrorResult
 import coil.request.ImageRequest
 import com.garickbox.jecwebgo.data.network.HttpClient
 import com.garickbox.jecwebgo.ui.common.TvSupport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 class JecWebApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
@@ -18,9 +20,10 @@ class JecWebApp : Application(), ImageLoaderFactory {
         com.garickbox.jecwebgo.data.download.DownloadRepository.init(this)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun newImageLoader(): ImageLoader {
         val lowMem = TvSupport.isLowRam(this) || TvSupport.isTvHardware(this)
-        return ImageLoader.Builder(this)
+        val b = ImageLoader.Builder(this)
             .respectCacheHeaders(false)
             .allowRgb565(lowMem)
             .callFactory(
@@ -34,7 +37,7 @@ class JecWebApp : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(if (lowMem) 0.12 else 0.25)
+                    .maxSizePercent(if (lowMem) 0.15 else 0.25)
                     .build()
             }
             .eventListener(object : EventListener {
@@ -42,6 +45,11 @@ class JecWebApp : Application(), ImageLoaderFactory {
                     Log.e("JecWeb:poster", "ERR ${request.data} → ${result.throwable.message}")
                 }
             })
-            .build()
+        if (lowMem) {
+            b.bitmapFactoryMaxParallelism(1)
+            b.fetcherDispatcher(Dispatchers.IO.limitedParallelism(2))
+            b.decoderDispatcher(Dispatchers.IO.limitedParallelism(1))
+        }
+        return b.build()
     }
 }

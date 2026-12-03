@@ -1,22 +1,30 @@
 package com.garickbox.jecwebgo.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Text
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.data.store.SettingsStore
+import com.garickbox.jecwebgo.domain.model.Settings
 import com.garickbox.jecwebgo.ui.common.TvSupport
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.common.win95.Win95Button
@@ -31,11 +39,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private val TvBg = Color(0xFF0A0D14)
+private val TvCardBg = Color(0xFF151923)
+private val TvAccent = Color(0xFF00A0D0)
+private val TvRowShape = RoundedCornerShape(10.dp)
+
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit = {},
     onSettingsChanged: () -> Unit = {},
-    bottomBarHeight: Dp = 0.dp
+    bottomBarHeight: Dp = 0.dp,
+    isTv: Boolean = false
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -58,6 +72,63 @@ fun SettingsScreen(
                     .format(java.util.Date(System.currentTimeMillis() - age))
             }
         } catch (_: Exception) {}
+    }
+
+    val saveAndClose: () -> Unit = {
+        val updated = s.copy(
+            history_limit = historyLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.history_limit,
+            play_log_limit = playLogLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.play_log_limit,
+            tv_ip = tvIpText.ifBlank { s.tv_ip }
+        )
+        SettingsStore.save(ctx, updated)
+        ctx.toast("Сохранено")
+        onSettingsChanged()
+        onBack()
+    }
+
+    val refreshDb: () -> Unit = {
+        if (!dbRefreshing) {
+            dbRefreshing = true
+            scope.launch {
+                try {
+                    val items = withContext(Dispatchers.IO) {
+                        com.garickbox.jecwebgo.data.network.DataRepository.refresh(ctx)
+                    }
+                    dbCount = items.size
+                    val age2 = withContext(Dispatchers.IO) { com.garickbox.jecwebgo.data.network.DataRepository.cacheAge(ctx) }
+                    if (age2 < Long.MAX_VALUE / 2) {
+                        dbLastUpdate = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
+                            .format(java.util.Date(System.currentTimeMillis() - age2))
+                    }
+                    dbRefreshing = false
+                    ctx.toast("Обновлено: ${items.size}")
+                } catch (e: Exception) {
+                    dbRefreshing = false
+                    ctx.toast("Ошибка: ${e.message}")
+                }
+            }
+        }
+    }
+
+    if (isTv) {
+        TvSettingsContent(
+            s = s,
+            onUpdate = { s = it },
+            historyLimitText = historyLimitText,
+            onHistoryLimitChange = { historyLimitText = it },
+            playLogLimitText = playLogLimitText,
+            onPlayLogLimitChange = { playLogLimitText = it },
+            tvIpText = tvIpText,
+            onTvIpChange = { tvIpText = it },
+            localIp = localIp,
+            dbCount = dbCount,
+            dbLastUpdate = dbLastUpdate,
+            dbRefreshing = dbRefreshing,
+            onRefreshDb = refreshDb,
+            onSave = saveAndClose,
+            onCancel = onBack
+        )
+        return
     }
 
     Column(
@@ -93,28 +164,7 @@ fun SettingsScreen(
                         trailing = if (dbCount > 0) "$dbCount · $dbLastUpdate" else "не загружена"
                     ) {
                         Win95Button(
-                            onClick = {
-                                if (dbRefreshing) return@Win95Button
-                                dbRefreshing = true
-                                scope.launch {
-                                    try {
-                                        val items = withContext(Dispatchers.IO) {
-                                            com.garickbox.jecwebgo.data.network.DataRepository.refresh(ctx)
-                                        }
-                                        dbCount = items.size
-                                        val age2 = withContext(Dispatchers.IO) { com.garickbox.jecwebgo.data.network.DataRepository.cacheAge(ctx) }
-                                        if (age2 < Long.MAX_VALUE / 2) {
-                                            dbLastUpdate = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
-                                                .format(java.util.Date(System.currentTimeMillis() - age2))
-                                        }
-                                        dbRefreshing = false
-                                        ctx.toast("Обновлено: ${items.size}")
-                                    } catch (e: Exception) {
-                                        dbRefreshing = false
-                                        ctx.toast("Ошибка: ${e.message}")
-                                    }
-                                }
-                            },
+                            onClick = refreshDb,
                             enabled = !dbRefreshing,
                             modifier = Modifier.fillMaxWidth().height(26.dp)
                         ) {
@@ -244,7 +294,7 @@ fun SettingsScreen(
                         ) {
                             listOf(
                                 Triple("auto", "Auto", "по устройству"),
-                                Triple("tv", "ТВ", "боковая панель"),
+                                Triple("tv", "ТВ", "верхняя панель"),
                                 Triple("phone", "Телефон", "нижнее меню")
                             ).forEach { (id, label, hint) ->
                                 val selected = s.tv_ui_mode == id
@@ -366,7 +416,6 @@ fun SettingsScreen(
                 }
             }
 
-            // ═══ [OK] [Отмена] внизу окна (Q2=C) ═══
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -374,17 +423,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Win95Button(
-                    onClick = {
-                        val updated = s.copy(
-                            history_limit = historyLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.history_limit,
-                            play_log_limit = playLogLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.play_log_limit,
-                            tv_ip = tvIpText.ifBlank { s.tv_ip }
-                        )
-                        SettingsStore.save(ctx, updated)
-                        ctx.toast("Сохранено")
-                        onSettingsChanged()
-                        onBack()
-                    },
+                    onClick = saveAndClose,
                     modifier = Modifier.weight(1f).height(32.dp)
                 ) {
                     Text("OK", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
@@ -407,6 +446,369 @@ fun SettingsScreen(
                 SettingsStatusSeg("Настройки", Modifier.weight(1f))
             }
         }
+    }
+}
+
+private enum class TvEditField { HISTORY_LIMIT, PLAY_LOG_LIMIT, TV_IP }
+
+@Composable
+private fun TvSettingsContent(
+    s: Settings,
+    onUpdate: (Settings) -> Unit,
+    historyLimitText: String,
+    onHistoryLimitChange: (String) -> Unit,
+    playLogLimitText: String,
+    onPlayLogLimitChange: (String) -> Unit,
+    tvIpText: String,
+    onTvIpChange: (String) -> Unit,
+    localIp: String?,
+    dbCount: Int,
+    dbLastUpdate: String,
+    dbRefreshing: Boolean,
+    onRefreshDb: () -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    var editDialog by remember { mutableStateOf<TvEditField?>(null) }
+
+    BackHandler(onBack = onCancel)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(TvBg)
+            .padding(horizontal = 24.dp, vertical = 14.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "⚙ Настройки",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = onSave,
+                modifier = Modifier.height(40.dp).tvFocusable(cornerRadius = 8.dp)
+            ) {
+                Text("💾 Сохранить", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onCancel,
+                modifier = Modifier.height(40.dp).tvFocusable(cornerRadius = 8.dp)
+            ) {
+                Text("Назад", fontSize = 13.sp)
+            }
+        }
+
+        // Каждая настройка — отдельный item в LazyColumn: D-pad Up/Down скроллит построчно без застревания
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "hdr_db") { TvSectionHeader("📀 База данных") }
+            item(key = "db_refresh") {
+                TvActionRow(
+                    title = if (dbRefreshing) "⏳ Обновление базы..." else "🔄 Обновить базу торрентов",
+                    subtitle = if (dbCount > 0) "В базе: $dbCount · $dbLastUpdate" else "База ещё не загружена",
+                    trailing = if (dbRefreshing) "Ждите" else "Обновить",
+                    enabled = !dbRefreshing,
+                    onClick = onRefreshDb
+                )
+            }
+
+            item(key = "hdr_behavior") { TvSectionHeader("⚙ Поведение") }
+            item(key = "bk_toggle") {
+                TvToggleRow(
+                    title = "Закладки включены",
+                    checked = s.enable_bookmarks,
+                    onToggle = { onUpdate(s.copy(enable_bookmarks = !s.enable_bookmarks)) }
+                )
+            }
+            item(key = "pl_toggle") {
+                TvToggleRow(
+                    title = "История просмотров включена",
+                    checked = s.enable_play_log,
+                    onToggle = { onUpdate(s.copy(enable_play_log = !s.enable_play_log)) }
+                )
+            }
+            item(key = "hist_limit") {
+                TvActionRow(
+                    title = "Лимит истории поиска",
+                    subtitle = "Нажмите OK, чтобы изменить",
+                    trailing = "$historyLimitText  ✎",
+                    onClick = { editDialog = TvEditField.HISTORY_LIMIT }
+                )
+            }
+            item(key = "log_limit") {
+                TvActionRow(
+                    title = "Лимит истории просмотров",
+                    subtitle = "Нажмите OK, чтобы изменить",
+                    trailing = "$playLogLimitText  ✎",
+                    onClick = { editDialog = TvEditField.PLAY_LOG_LIMIT }
+                )
+            }
+
+            item(key = "hdr_playback") { TvSectionHeader("🎬 Воспроизведение и дорожки") }
+            item(key = "hw_mode") {
+                val nextMode = when (s.hw_mode) {
+                    "auto" -> "full"
+                    "full" -> "sw"
+                    else -> "auto"
+                }
+                val label = when (s.hw_mode) {
+                    "full" -> "Full (HW+DR)"
+                    "sw" -> "SW (программный)"
+                    else -> "Auto (HW→SW)"
+                }
+                TvActionRow(
+                    title = "Аппаратное декодирование",
+                    subtitle = "Нажмите OK для переключения режима",
+                    trailing = label,
+                    onClick = { onUpdate(s.copy(hw_mode = nextMode)) }
+                )
+            }
+            item(key = "ru_audio") {
+                TvToggleRow(
+                    title = "Авто-русская аудиодорожка",
+                    checked = s.auto_russian_audio,
+                    onToggle = { onUpdate(s.copy(auto_russian_audio = !s.auto_russian_audio)) }
+                )
+            }
+            item(key = "ru_subs") {
+                TvToggleRow(
+                    title = "Авто-русские субтитры",
+                    checked = s.auto_russian_subs,
+                    onToggle = { onUpdate(s.copy(auto_russian_subs = !s.auto_russian_subs)) }
+                )
+            }
+
+            item(key = "hdr_tv") { TvSectionHeader("📺 Экран и приёмник ТВ") }
+            item(key = "ui_mode") {
+                val nextUi = when (s.tv_ui_mode) {
+                    "auto" -> "tv"
+                    "tv" -> "phone"
+                    else -> "auto"
+                }
+                val label = when (s.tv_ui_mode) {
+                    "tv" -> "ТВ (верхнее меню)"
+                    "phone" -> "Телефон (нижнее меню)"
+                    else -> "Auto (по устройству)"
+                }
+                TvActionRow(
+                    title = "Режим интерфейса",
+                    subtitle = "Нажмите OK для переключения",
+                    trailing = label,
+                    onClick = { onUpdate(s.copy(tv_ui_mode = nextUi)) }
+                )
+            }
+            item(key = "overscan") {
+                val nextOverscan = if (s.tv_overscan_pct >= 6) 0 else s.tv_overscan_pct + 1
+                TvActionRow(
+                    title = "Отступ краёв экрана (Overscan)",
+                    subtitle = "Нажмите OK (0% → 6%)",
+                    trailing = "${s.tv_overscan_pct}%",
+                    onClick = { onUpdate(s.copy(tv_overscan_pct = nextOverscan)) }
+                )
+            }
+            item(key = "lite_focus") {
+                TvToggleRow(
+                    title = "Lite-режим (экономия памяти на слабом ТВ)",
+                    checked = s.tv_lite_mode,
+                    onToggle = { onUpdate(s.copy(tv_lite_mode = !s.tv_lite_mode)) }
+                )
+            }
+            item(key = "instant_cast") {
+                TvToggleRow(
+                    title = "1-клик запуск на запомненный ТВ",
+                    checked = s.tv_instant_cast,
+                    onToggle = { onUpdate(s.copy(tv_instant_cast = !s.tv_instant_cast)) }
+                )
+            }
+            if (s.tv_cast_kind.isNotBlank() || s.tv_dlna_name.isNotBlank()) {
+                item(key = "forget_tv") {
+                    TvActionRow(
+                        title = "Сбросить запомненный ТВ",
+                        subtitle = "${s.tv_dlna_name.ifBlank { s.tv_ip }} (${s.tv_cast_kind.uppercase()})",
+                        trailing = "Сбросить",
+                        onClick = { onUpdate(s.copy(tv_cast_kind = "", tv_dlna_control_url = "", tv_dlna_name = "")) }
+                    )
+                }
+            }
+            item(key = "tv_ip") {
+                TvActionRow(
+                    title = "IP телевизора",
+                    subtitle = localIp?.let { "IP этого устройства: $it:8099" } ?: "Нажмите OK, чтобы ввести IP",
+                    trailing = "${tvIpText.ifBlank { "не задан" }}  ✎",
+                    onClick = { editDialog = TvEditField.TV_IP }
+                )
+            }
+        }
+    }
+
+    editDialog?.let { field ->
+        val (title, initial, isNum) = when (field) {
+            TvEditField.HISTORY_LIMIT -> Triple("Лимит истории поиска", historyLimitText, true)
+            TvEditField.PLAY_LOG_LIMIT -> Triple("Лимит истории просмотров", playLogLimitText, true)
+            TvEditField.TV_IP -> Triple("IP телевизора", tvIpText, false)
+        }
+        var draft by remember(field) { mutableStateOf(initial) }
+        AlertDialog(
+            onDismissRequest = { editDialog = null },
+            title = { Text(title) },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { v ->
+                        draft = if (isNum) v.filter { it.isDigit() }.take(4) else v.trim().take(45)
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (isNum) KeyboardType.Number else KeyboardType.Text
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (field) {
+                            TvEditField.HISTORY_LIMIT -> onHistoryLimitChange(draft)
+                            TvEditField.PLAY_LOG_LIMIT -> onPlayLogLimitChange(draft)
+                            TvEditField.TV_IP -> onTvIpChange(draft)
+                        }
+                        editDialog = null
+                    },
+                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp)
+                ) { Text("Применить") }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { editDialog = null },
+                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp)
+                ) { Text("Отмена") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TvSectionHeader(title: String) {
+    Text(
+        text = title,
+        color = TvAccent,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp)
+    )
+}
+
+@Composable
+private fun TvToggleRow(
+    title: String,
+    checked: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(TvRowShape)
+            .background(TvCardBg)
+            .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggle
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.width(12.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (checked) TvAccent.copy(alpha = 0.25f) else Color(0xFF232836))
+                .padding(horizontal = 12.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = if (checked) "ВКЛ" else "ВЫКЛ",
+                color = if (checked) TvAccent else Color(0xFF9EA6B8),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvActionRow(
+    title: String,
+    subtitle: String,
+    trailing: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(TvRowShape)
+            .background(TvCardBg)
+            .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp, enabled = enabled)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = Color(0xFF9EA6B8),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = trailing,
+            color = TvAccent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 
@@ -503,7 +905,7 @@ private fun SettingLabel(text: String) {
         fontFamily = FontFamily.Monospace,
         color = Win95Colors.Text,
         maxLines = 1,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        overflow = TextOverflow.Ellipsis
     )
 }
 
@@ -521,7 +923,7 @@ private fun SettingsStatusSeg(text: String, modifier: Modifier = Modifier) {
             fontFamily = FontFamily.Monospace,
             color = Win95Colors.Text,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

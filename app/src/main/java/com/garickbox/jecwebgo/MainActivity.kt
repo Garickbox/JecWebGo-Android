@@ -3,6 +3,7 @@ package com.garickbox.jecwebgo
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,10 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
@@ -26,8 +24,6 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -37,12 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -51,18 +44,21 @@ import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.service.TorrServerService
 import com.garickbox.jecwebgo.ui.about.AboutScreen
 import com.garickbox.jecwebgo.ui.download.DownloadScreenWin95
+import com.garickbox.jecwebgo.ui.download.DownloadViewModel
 import com.garickbox.jecwebgo.ui.common.TvNavItem
-import com.garickbox.jecwebgo.ui.common.TvNavRail
 import com.garickbox.jecwebgo.ui.common.TvSupport
+import com.garickbox.jecwebgo.ui.common.TvTopBar
 import com.garickbox.jecwebgo.ui.common.win95.Win95BottomBar
 import com.garickbox.jecwebgo.ui.common.win95.Win95Tab
 import com.garickbox.jecwebgo.ui.handoff.HandoffDialog
 import com.garickbox.jecwebgo.ui.home.HomeScreen
+import com.garickbox.jecwebgo.ui.home.HomeViewModel
 import com.garickbox.jecwebgo.ui.player.PendingPlayer
 import com.garickbox.jecwebgo.ui.player.ErrorView
 import com.garickbox.jecwebgo.ui.player.LoadingView
 import com.garickbox.jecwebgo.ui.player.PlayerScreen
 import com.garickbox.jecwebgo.ui.search.SearchScreen
+import com.garickbox.jecwebgo.ui.search.SearchViewModel
 import com.garickbox.jecwebgo.ui.settings.SettingsScreen
 import com.garickbox.jecwebgo.ui.status.StatusBar
 import com.garickbox.jecwebgo.ui.theme.JecWebTheme
@@ -235,6 +231,10 @@ class MainActivity : ComponentActivity() {
                 }
                 val nav = rememberNavController()
                 val pagerState = rememberPagerState(pageCount = { tabs.size })
+                var tvPageIdx by remember { mutableIntStateOf(0) }
+                val homeVm: HomeViewModel = viewModel()
+                val searchVm: SearchViewModel = viewModel()
+                val dlVm: DownloadViewModel = viewModel()
                 val scope = rememberCoroutineScope()
                 var searchResetKey by remember { mutableIntStateOf(0) }
                 var appSettings by remember { mutableStateOf(SettingsStore.load(this@MainActivity)) }
@@ -247,8 +247,8 @@ class MainActivity : ComponentActivity() {
                     pendingTabFromIntent?.let { t ->
                         val idx = tabs.indexOfFirst { it.route == t }
                         if (idx >= 0) {
-                            if (tvLite || isTvUi) pagerState.scrollToPage(idx)
-                            else pagerState.animateScrollToPage(idx)
+                            tvPageIdx = idx
+                            if (!isTvUi) pagerState.animateScrollToPage(idx)
                         }
                         pendingTabFromIntent = null
                     }
@@ -268,7 +268,8 @@ class MainActivity : ComponentActivity() {
                 val entry by nav.currentBackStackEntryAsState()
                 val subRoute = entry?.destination?.route
                 val inSubroute = subRoute != null && subRoute != "empty"
-                val pagerRoute = tabs.getOrNull(pagerState.currentPage)?.route ?: "home"
+                val activePage = if (isTvUi) tvPageIdx else pagerState.currentPage
+                val pagerRoute = tabs.getOrNull(activePage)?.route ?: "home"
                 val current = if (inSubroute) (subRoute ?: "home") else pagerRoute
                 val selectedTab = when {
                     !inSubroute -> pagerRoute
@@ -278,21 +279,22 @@ class MainActivity : ComponentActivity() {
                 }
                 var pendingSearch by remember { mutableStateOf<String?>(null) }
                 var tvRefreshNonce by remember { mutableIntStateOf(0) }
-                LaunchedEffect(subRoute, pagerState.currentPage) {
-                    android.util.Log.d("JecWeb", "UI: subRoute=$subRoute inSubroute=$inSubroute page=${pagerState.currentPage} current=$current")
+
+                BackHandler(enabled = isTvUi && !inSubroute && tvPageIdx != 0) {
+                    tvPageIdx = 0
+                }
+
+                LaunchedEffect(subRoute, activePage) {
                     updatePipForRoute(subRoute ?: "empty")
                     try {
                         val wic = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
                         wic.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
                         wic.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     } catch (_: Exception) {}
-                    // ФИКС для телефона: при выходе из player (subRoute="empty") пересчёт insets.
-                    // На TV не пересоздаём StatusBar на каждом переключении вкладок.
                     if (!isTvUi && subRoute != "player") {
                         layoutReloadKey.intValue++
                         kotlinx.coroutines.delay(150)
                         layoutReloadKey.intValue++
-                        android.util.Log.d("JecWeb", "bars refresh after player exit, reloadKey=${layoutReloadKey.intValue}")
                     }
                 }
                 val hideNavBar = subRoute == "player"
@@ -312,83 +314,114 @@ class MainActivity : ComponentActivity() {
                 val selectedTvRoute = if (inSubroute && subRoute != "player") (subRoute ?: pagerRoute) else pagerRoute
                 val effectiveBottomBarHeight = if (isTvUi) 0.dp else 56.dp
 
-                // На телефоне — чистый Box(fillMaxSize) с нижней панелью;
-                // на Android TV — левый TvNavRail + overscan safe-area (отключается в плеере).
-                Row(
+                Column(
                     Modifier
                         .fillMaxSize()
                         .then(
                             if (isTvUi && subRoute != "player") {
-                                Modifier.background(Color(0xFF07080D)).padding(overscanPad)
+                                Modifier.background(Color(0xFF0A0A0A)).padding(overscanPad)
                             } else Modifier
                         )
                 ) {
-                    if (isTvUi && !hideNavBar) {
-                        TvNavRail(
+                    if (isTvUi && !inSubroute && !hideNavBar) {
+                        TvTopBar(
                             items = tvNavItems,
                             selectedId = selectedTvRoute,
-                            liteMode = tvLite,
                             onSelect = { item ->
                                 if (item.id in setOf("settings", "about")) {
-                                    if (inSubroute) nav.popBackStack("empty", inclusive = false)
                                     nav.navigate(item.id) { launchSingleTop = true }
                                 } else {
                                     val idx = tabs.indexOfFirst { it.route == item.id }
                                     if (idx >= 0) {
-                                        if (item.id == "search") searchResetKey++
-                                        if (inSubroute) nav.popBackStack("empty", inclusive = false)
-                                        scope.launch {
-                                            if (tvLite) pagerState.scrollToPage(idx)
-                                            else pagerState.animateScrollToPage(idx)
-                                        }
+                                        if (item.id == "search" && tvPageIdx == idx) searchResetKey++
+                                        tvPageIdx = idx
                                     }
                                 }
+                            },
+                            onRefresh = {
+                                tvPageIdx = 0
+                                tvRefreshNonce++
                             }
                         )
                     }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        HorizontalPager(
-                            state = pagerState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .focusProperties { canFocus = !inSubroute },
-                            beyondViewportPageCount = if (isTvUi) 0 else 1,
-                            userScrollEnabled = !isTvUi && !(subRoute == "player"
-                                && (playerRequest?.loading == true || playerRequest?.isPlaying == true))
-                        ) { page ->
-                            when (page) {
-                                0 -> HomeScreen(
-                                    onOpenSearch = { q ->
-                                        pendingSearch = q
-                                        scope.launch {
-                                            if (tvLite || isTvUi) pagerState.scrollToPage(1)
-                                            else pagerState.animateScrollToPage(1)
-                                        }
-                                    },
-                                    tvRefreshNonce = tvRefreshNonce,
-                                    isTv = isTvUi,
-                                    isLowRam = tvLite
-                                )
-                                1 -> SearchScreen(
-                                    pendingQuery = pendingSearch,
-                                    onQueryConsumed = { pendingSearch = null },
-                                    resetKey = searchResetKey
-                                )
-                                2 -> DownloadScreenWin95(
-                                    onNavigate = { route -> nav.navigate(route) { launchSingleTop = true } },
-                                    bottomBarHeight = effectiveBottomBarHeight
-                                )
-                            }
-                        }
-                        androidx.compose.runtime.key(layoutReloadKey.intValue) {
-                            // StatusBar: ТОЛЬКО на Home (page=0). Ни Search, ни Download, ни More, ни player.
-                            val showStatusBar = !inSubroute && pagerState.currentPage == 0
-                            if (showStatusBar) {
-                                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 8.dp)) {
-                                    StatusBar(
-                                        showTvRefresh = isTvUi,
-                                        onTvRefresh = { tvRefreshNonce++ }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (isTvUi) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .focusProperties { canFocus = !inSubroute }
+                            ) {
+                                when (tvPageIdx) {
+                                    0 -> HomeScreen(
+                                        onOpenSearch = { q ->
+                                            pendingSearch = q
+                                            tvPageIdx = 1
+                                        },
+                                        tvRefreshNonce = tvRefreshNonce,
+                                        isTv = true,
+                                        isLowRam = tvLite,
+                                        vm = homeVm
                                     )
+                                    1 -> SearchScreen(
+                                        pendingQuery = pendingSearch,
+                                        onQueryConsumed = { pendingSearch = null },
+                                        resetKey = searchResetKey,
+                                        isTv = true,
+                                        isLowRam = tvLite,
+                                        vm = searchVm
+                                    )
+                                    2 -> DownloadScreenWin95(
+                                        vm = dlVm,
+                                        onNavigate = { route -> nav.navigate(route) { launchSingleTop = true } },
+                                        bottomBarHeight = 0.dp
+                                    )
+                                }
+                            }
+                        } else {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .focusProperties { canFocus = !inSubroute },
+                                beyondViewportPageCount = 1,
+                                userScrollEnabled = !(subRoute == "player"
+                                    && (playerRequest?.loading == true || playerRequest?.isPlaying == true))
+                            ) { page ->
+                                when (page) {
+                                    0 -> HomeScreen(
+                                        onOpenSearch = { q ->
+                                            pendingSearch = q
+                                            scope.launch { pagerState.animateScrollToPage(1) }
+                                        },
+                                        tvRefreshNonce = tvRefreshNonce,
+                                        isTv = false,
+                                        isLowRam = tvLite,
+                                        vm = homeVm
+                                    )
+                                    1 -> SearchScreen(
+                                        pendingQuery = pendingSearch,
+                                        onQueryConsumed = { pendingSearch = null },
+                                        resetKey = searchResetKey,
+                                        isTv = false,
+                                        isLowRam = tvLite,
+                                        vm = searchVm
+                                    )
+                                    2 -> DownloadScreenWin95(
+                                        vm = dlVm,
+                                        onNavigate = { route -> nav.navigate(route) { launchSingleTop = true } },
+                                        bottomBarHeight = effectiveBottomBarHeight
+                                    )
+                                }
+                            }
+                            androidx.compose.runtime.key(layoutReloadKey.intValue) {
+                                val showStatusBar = !inSubroute && pagerState.currentPage == 0
+                                if (showStatusBar) {
+                                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 8.dp)) {
+                                        StatusBar(
+                                            showTvRefresh = false,
+                                            onTvRefresh = { tvRefreshNonce++ }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -398,10 +431,17 @@ class MainActivity : ComponentActivity() {
                                 SettingsScreen(
                                     onBack = { nav.popBackStack() },
                                     onSettingsChanged = { appSettings = SettingsStore.load(this@MainActivity) },
-                                    bottomBarHeight = effectiveBottomBarHeight
+                                    bottomBarHeight = effectiveBottomBarHeight,
+                                    isTv = isTvUi
                                 )
                             }
-                            composable("about") { AboutScreen(onBack = { nav.popBackStack() }, bottomBarHeight = effectiveBottomBarHeight) }
+                            composable("about") {
+                                AboutScreen(
+                                    onBack = { nav.popBackStack() },
+                                    bottomBarHeight = effectiveBottomBarHeight,
+                                    isTv = isTvUi
+                                )
+                            }
                             composable("player") {
                                 val pr = playerRequest
                                 if (pr == null) {
@@ -447,7 +487,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        // Нижняя панель только для телефонного UI (на TV слева работает TvNavRail).
+                        // Нижняя панель только для телефонного UI (на TV сверху работает TvTopBar).
                         androidx.compose.runtime.key(layoutReloadKey.intValue) {
                         if (!isTvUi && !hideNavBar) {
                             Box(

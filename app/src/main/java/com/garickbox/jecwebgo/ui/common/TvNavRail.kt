@@ -5,29 +5,41 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.garickbox.jecwebgo.data.network.DataRepository
+import com.garickbox.jecwebgo.data.network.HttpClient
+import com.garickbox.jecwebgo.domain.TorrentRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import okhttp3.Request
 
 data class TvNavItem(
     val id: String,
@@ -35,89 +47,165 @@ data class TvNavItem(
     val icon: ImageVector
 )
 
-private val TvRailBg = Color(0xFF07080D)
+private val TvTopBg = Color(0xFF0E1118)
 private val TvAccent = Color(0xFF00A0D0)
+private val TvTabShape = RoundedCornerShape(8.dp)
 
 /**
- * Боковая панель навигации для 10-foot TV UI:
- * фиксированная ширина без тяжёлых blur-теней и скачков макета (ALPAC style).
+ * Компактная верхняя TV-панель: не крадёт ширину экрана,
+ * объединяет навигацию, мини-индикаторы состояния и кнопку обновления.
  */
 @Composable
-fun TvNavRail(
+fun TvTopBar(
     items: List<TvNavItem>,
     selectedId: String,
-    liteMode: Boolean,
     onSelect: (TvNavItem) -> Unit,
+    onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    val ctx = LocalContext.current
+    var tsAlive by remember { mutableStateOf<Boolean?>(null) }
+    var jacAlive by remember { mutableStateOf<Boolean?>(null) }
+    var posterAlive by remember { mutableStateOf<Boolean?>(null) }
+    var baseFresh by remember { mutableStateOf<Boolean?>(null) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            coroutineScope {
+                val tsDef = async(Dispatchers.IO) { TorrentRepository.isAlive() }
+                val jacDef = async(Dispatchers.IO) {
+                    runCatching {
+                        val req = Request.Builder()
+                            .url("https://jac.red/api/v1.0/torrents?search=jecwebprobe99")
+                            .build()
+                        HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+                    }.getOrDefault(false)
+                }
+                val posterDef = async(Dispatchers.IO) {
+                    runCatching {
+                        val req = Request.Builder()
+                            .url("https://raw.githubusercontent.com/Garickbox/JecWebGo-Android/data/torrents.json")
+                            .head()
+                            .build()
+                        HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+                    }.getOrDefault(false)
+                }
+                val ageDef = async(Dispatchers.IO) {
+                    runCatching {
+                        val ms = DataRepository.cacheAge(ctx)
+                        if (ms == Long.MAX_VALUE) null else ms < 24L * 60L * 60L * 1000L
+                    }.getOrNull()
+                }
+                tsAlive = tsDef.await()
+                jacAlive = jacDef.await()
+                posterAlive = posterDef.await()
+                baseFresh = ageDef.await()
+            }
+            delay(30_000)
+        }
+    }
+
+    Row(
         modifier = modifier
-            .width(92.dp)
-            .fillMaxHeight()
-            .background(TvRailBg)
-            .padding(horizontal = 8.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .fillMaxWidth()
+            .height(46.dp)
+            .background(TvTopBg)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
-            text = "JecWeb\nTV",
+            text = "JecWeb",
             color = TvAccent,
-            fontSize = 13.sp,
-            lineHeight = 15.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.ExtraBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(vertical = 6.dp)
+            modifier = Modifier.padding(end = 6.dp)
         )
 
         items.forEach { item ->
             val selected = item.id == selectedId
-            val bg = if (selected) TvAccent.copy(alpha = 0.20f) else Color(0xFF111420)
+            val bg = if (selected) TvAccent.copy(alpha = 0.24f) else Color(0xFF171B26)
             val tint = if (selected) Color.White else Color(0xFFB4BCD0)
-            Column(
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .height(32.dp)
+                    .clip(TvTabShape)
                     .background(bg)
                     .tvFocusable(
                         focusedBorderColor = TvAccent,
-                        cornerRadius = 10.dp,
-                        borderWidth = 3.dp,
-                        liteMode = liteMode,
-                        scaleOnFocus = 1.02f
+                        cornerRadius = 8.dp,
+                        borderWidth = 2.dp
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onSelect(item) }
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                if (selected) {
-                    Box(
-                        Modifier
-                            .width(28.dp)
-                            .height(3.dp)
-                            .background(TvAccent, RoundedCornerShape(2.dp))
-                    )
-                    Spacer(Modifier.height(5.dp))
-                }
                 Icon(
                     imageVector = item.icon,
                     contentDescription = item.label,
                     tint = if (selected) TvAccent else tint,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(15.dp)
                 )
-                Spacer(Modifier.height(4.dp))
                 Text(
                     text = item.label,
                     color = tint,
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
+
+        Spacer(Modifier.weight(1f))
+
+        MiniDot("TS", tsAlive)
+        MiniDot("JR", jacAlive)
+        MiniDot("Img", posterAlive)
+        MiniDot("DB", baseFresh)
+
+        Spacer(Modifier.width(4.dp))
+
+        Box(
+            modifier = Modifier
+                .height(30.dp)
+                .clip(TvTabShape)
+                .background(Color(0xFF171B26))
+                .tvFocusable(
+                    focusedBorderColor = TvAccent,
+                    cornerRadius = 8.dp,
+                    borderWidth = 2.dp
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onRefresh
+                )
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("🔄 Обновить", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun MiniDot(label: String, state: Boolean?) {
+    val color = when (state) {
+        true -> Color(0xFF4CAF50)
+        false -> Color(0xFFE53935)
+        null -> Color(0xFF788090)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier.padding(horizontal = 2.dp)
+    ) {
+        Box(Modifier.size(6.dp).background(color, CircleShape))
+        Text(label, fontSize = 10.sp, color = Color(0xFF9EA6B8))
     }
 }

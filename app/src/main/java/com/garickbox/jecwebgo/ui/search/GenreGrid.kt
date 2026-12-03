@@ -2,6 +2,7 @@ package com.garickbox.jecwebgo.ui.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -45,12 +46,15 @@ private val FALLBACK_GENRES = listOf(
 )
 
 private const val HERO_ACTORS = 72
+private const val HERO_ACTORS_TV = 24
+private val TileCardShape = RoundedCornerShape(10.dp)
 
 @Composable
 fun GenreGrid(
     onGenreClick: (TmdbGenre) -> Unit,
     onCategoryClick: (TmdbCategory) -> Unit,
-    onActorClick: (TmdbActor) -> Unit
+    onActorClick: (TmdbActor) -> Unit,
+    isLowRam: Boolean = false
 ) {
     val ctx = LocalContext.current
     // Seed для рандома — rememberSaveable, стабилен при пересоздании
@@ -142,10 +146,11 @@ fun GenreGrid(
         return
     }
 
+    val actorLimit = if (isLowRam) HERO_ACTORS_TV else HERO_ACTORS
     // heroActors — стабильны пока seed и allActors не меняются
-    val heroActors = remember(allActors, seed) {
+    val heroActors = remember(allActors, seed, actorLimit) {
         if (allActors.isEmpty()) emptyList()
-        else allActors.shuffled(Random(seed)).take(HERO_ACTORS)
+        else allActors.shuffled(Random(seed)).take(actorLimit)
     }
 
     LazyColumn(
@@ -193,7 +198,7 @@ fun GenreGrid(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🎭 Актёры · $HERO_ACTORS из ${allActors.size}",
+                    Text("🎭 Актёры · ${heroActors.size} из ${allActors.size}",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f))
@@ -253,14 +258,18 @@ private fun SectionHeader(text: String) {
 
 @Composable
 private fun TileCard(emoji: String, name: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Card(
+    Box(
         modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.04f)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            .clip(TileCardShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .tvFocusable(cornerRadius = 10.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
     ) {
         Column(
             Modifier.fillMaxSize().padding(2.dp),
@@ -282,8 +291,12 @@ private fun ActorTile(actor: TmdbActor, modifier: Modifier = Modifier, onClick: 
     Column(
         modifier
             .aspectRatio(0.7f)
-            .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.04f)
-            .clickable(onClick = onClick),
+            .tvFocusable(cornerRadius = 10.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(

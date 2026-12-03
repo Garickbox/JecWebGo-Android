@@ -8,17 +8,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items as lazyItems
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -36,21 +33,29 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
-import com.garickbox.jecwebgo.data.model.GroupedTorrent
-import com.garickbox.jecwebgo.domain.TorrentRepository
-import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.data.download.DownloadRepository
 import com.garickbox.jecwebgo.data.download.DownloadRequest
+import com.garickbox.jecwebgo.data.model.GroupedTorrent
 import com.garickbox.jecwebgo.data.network.TorrentItem
+import com.garickbox.jecwebgo.domain.TorrentFile
+import com.garickbox.jecwebgo.domain.TorrentRepository
 import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.util.MagnetUtil
-import kotlinx.coroutines.launch
 import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
+import kotlinx.coroutines.launch
 import java.net.URLEncoder
+
+private val PosterCardShape = RoundedCornerShape(10.dp)
+private val PosterBadgeShape = RoundedCornerShape(6.dp)
+private val PosterCardBg = Color(0xFF181A22)
+private val PosterRatingBg = Color(0xFFFFC107)
+private val PosterScrimBrush = Brush.verticalGradient(
+    listOf(Color.Transparent, Color(0xE0000000))
+)
 
 private fun posterUrl(poster: String): String {
     if (poster.isBlank()) return ""
@@ -83,7 +88,6 @@ fun HomeScreen(
         val caps = if (net != null) cm.getNetworkCapabilities(net) else null
         noNet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true
     }
-    android.util.Log.d("JecWeb", "HomeScreen: loading=${s.loading} items=${s.items.size} err=${s.error}")
 
     val homeLifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(homeLifecycle) {
@@ -96,13 +100,7 @@ fun HomeScreen(
         onDispose { homeLifecycle.lifecycle.removeObserver(obs) }
     }
 
-
-    Scaffold(contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0)) { pad ->
-        PullToRefreshBox(
-            isRefreshing = s.refreshing,
-            onRefresh = { vm.refresh() },
-            modifier = Modifier.fillMaxSize().padding(pad)
-        ) {
+    val content: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize()) {
             when {
                 s.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
@@ -117,17 +115,36 @@ fun HomeScreen(
                     }
                 }
                 else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 140.dp),
-                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                    columns = if (isTv) GridCells.Fixed(5) else GridCells.Adaptive(minSize = 140.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = if (isTv) 12.dp else 8.dp),
                     contentPadding = PaddingValues(
-                        top = if (isTv) 40.dp else 0.dp,
-                        bottom = if (isTv) 16.dp else 96.dp
+                        top = if (isTv) 8.dp else 44.dp,
+                        bottom = if (isTv) 18.dp else 96.dp
                     ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) { itemsIndexed(s.items, key = { idx, g -> "${g.cleanTitle}|${g.year}|$idx" }) { _, g -> GroupCard(g, isLowRam = isLowRam) { selected = g } } }
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
+                ) {
+                    itemsIndexed(s.items, key = { idx, g -> "${g.cleanTitle}|${g.year}|$idx" }) { _, g ->
+                        GroupCard(g, isLowRam = isLowRam || isTv) { selected = g }
+                    }
+                }
             }
         }
+    }
+
+    if (isTv) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0A))) {
+            content()
+        }
+    } else {
+        Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { pad ->
+            PullToRefreshBox(
+                isRefreshing = s.refreshing,
+                onRefresh = { vm.refresh() },
+                modifier = Modifier.fillMaxSize().padding(pad)
+            ) {
+                content()
+            }
         }
     }
 
@@ -155,83 +172,115 @@ fun HomeScreen(
 
 @Composable
 private fun GroupCard(g: GroupedTorrent, isLowRam: Boolean = false, onClick: () -> Unit) {
-    Card(
+    val ctx2 = LocalContext.current
+    val url = remember(g.poster) { posterUrl(g.poster) }
+    val req = remember(url, isLowRam) {
+        if (url.isBlank()) null
+        else coil.request.ImageRequest.Builder(ctx2)
+            .data(url)
+            .size(if (isLowRam) 180 else 360, if (isLowRam) 270 else 540)
+            .crossfade(false)
+            .build()
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .tvFocusable(cornerRadius = 10.dp, scaleOnFocus = 1.03f)
-            .clickable { onClick() },
-        shape = RoundedCornerShape(10.dp)
+            .aspectRatio(2f / 3f)
+            .clip(PosterCardShape)
+            .background(PosterCardBg)
+            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-            val url = remember(g.poster) { posterUrl(g.poster) }
-            Box(Modifier.fillMaxSize(),
-                Alignment.Center) { Text("🎬", fontSize = 32.sp) }
-            if (url.isNotBlank()) {
-                val ctx2 = LocalContext.current
-                val req = remember(url, isLowRam) {
-                    coil.request.ImageRequest.Builder(ctx2)
-                        .data(url)
-                        .size(if (isLowRam) 240 else 400, if (isLowRam) 360 else 600)
-                        .crossfade(false)
-                        .build()
+        Box(Modifier.fillMaxSize(), Alignment.Center) {
+            Text("🎬", fontSize = 28.sp)
+        }
+        if (req != null) {
+            AsyncImage(
+                model = req,
+                contentDescription = g.cleanTitle,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
+        if (g.mediaType != "movie" && g.mediaType.isNotBlank()) {
+            val label = when (g.mediaType) {
+                "serial" -> "СЕРИАЛ"
+                "anime" -> "АНИМЕ"
+                "cartoon" -> "МУЛЬТ"
+                "docu" -> "ДОК"
+                else -> ""
+            }
+            if (label.isNotBlank()) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(PosterBadgeShape)
+                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.92f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(label, fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
-                AsyncImage(
-                    model = req, contentDescription = g.cleanTitle,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+            }
+        }
+        if (g.rating > 0.0) {
+            val ratingStr = remember(g.rating) { "★ %.1f".format(g.rating) }
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(PosterBadgeShape)
+                    .background(PosterRatingBg)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(ratingStr, fontSize = 10.sp, color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (g.count > 1) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(PosterBadgeShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    "${g.count} разд.",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontWeight = FontWeight.Bold
                 )
             }
-            if (g.mediaType != "movie" && g.mediaType.isNotBlank()) {
-                val label = when (g.mediaType) {
-                    "serial" -> "СЕРИАЛ"
-                    "anime" -> "АНИМЕ"
-                    "cartoon" -> "МУЛЬТ"
-                    "docu" -> "ДОК"
-                    else -> ""
-                }
-                if (label.isNotBlank()) {
-                    Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.92f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)) {
-                        Text(label, fontSize = 9.sp,
-                            color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                }
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(72.dp)
+                .background(PosterScrimBrush)
+        )
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(8.dp)) {
+            if (g.year.isNotBlank()) {
+                Text(
+                    g.year,
+                    fontSize = 10.sp,
+                    color = Color.White.copy(alpha = 0.75f),
+                    fontWeight = FontWeight.Bold
+                )
             }
-            if (g.rating > 0.0) {
-                val ratingStr = remember(g.rating) { "★ %.1f".format(g.rating) }
-                Box(Modifier.align(Alignment.TopStart).padding(6.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFFFFC107).copy(alpha = 0.95f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    Text(ratingStr, fontSize = 10.sp,
-                        color = Color.Black, fontWeight = FontWeight.Bold)
-                }
-            }
-            if (g.count > 1) {
-                Box(Modifier.align(Alignment.TopEnd).padding(6.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    Text("${g.count} разд.", fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
-                }
-            }
-            val scrimBrush = remember {
-                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)))
-            }
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp)
-                .background(scrimBrush))
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(8.dp)) {
-                if (g.year.isNotBlank()) {
-                    Text(g.year, fontSize = 10.sp, color = Color.White.copy(alpha = 0.75f),
-                        fontWeight = FontWeight.Bold)
-                }
-                Text(g.cleanTitle, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
-                    color = Color.White)
-            }
+            Text(
+                g.cleanTitle,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 12.sp,
+                color = Color.White
+            )
         }
     }
 }
@@ -288,61 +337,78 @@ private fun DetailsDialog(
 
     Dialog(onDismissRequest = onClose) {
         Card(Modifier.fillMaxWidth().padding(8.dp)) {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Box(Modifier.fillMaxWidth().height(240.dp)) {
-                    val url = remember(g.poster) { posterUrl(g.poster) }
-                    if (url.isNotBlank()) {
-                        AsyncImage(model = url, contentDescription = g.cleanTitle,
-                            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    } else {
-                        Box(Modifier.fillMaxSize(), Alignment.Center) { Text("🎬", fontSize = 64.sp) }
+            LazyColumn(Modifier.fillMaxWidth()) {
+                item(key = "hdr") {
+                    Box(Modifier.fillMaxWidth().height(210.dp)) {
+                        val url = remember(g.poster) { posterUrl(g.poster) }
+                        if (url.isNotBlank()) {
+                            val req = remember(url) {
+                                coil.request.ImageRequest.Builder(ctx)
+                                    .data(url)
+                                    .size(280, 420)
+                                    .crossfade(false)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = req,
+                                contentDescription = g.cleanTitle,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(Modifier.fillMaxSize(), Alignment.Center) { Text("🎬", fontSize = 64.sp) }
+                        }
+                    }
+                    Column(Modifier.padding(12.dp)) {
+                        Text(g.cleanTitle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (g.rating > 0.0)
+                                Text("★ %.1f".format(g.rating), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                            if (g.year.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(g.year, fontSize = 12.sp) }
+                            if (g.genre.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(g.genre, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        if (g.description.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(g.description, fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (g.director.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text("Режиссёр: ${g.director}", fontSize = 11.sp)
+                        }
+                        if (g.actors.isNotBlank())
+                            Text("В ролях: ${g.actors}", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Раздачи (${g.count})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = onSearch,
+                                modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp)
+                            ) { Text("🔍 Найти свежие") }
+                        }
                     }
                 }
-                Column(Modifier.padding(12.dp)) {
-                    Text(g.cleanTitle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (g.rating > 0.0)
-                            Text("★ %.1f".format(g.rating), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                        if (g.year.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(g.year, fontSize = 12.sp) }
-                        if (g.genre.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(g.genre, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                    if (g.description.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(g.description, fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (g.director.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("Режиссёр: ${g.director}", fontSize = 11.sp)
-                    }
-                    if (g.actors.isNotBlank())
-                        Text("В ролях: ${g.actors}", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Раздачи (${g.count})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        TextButton(
-                            onClick = onSearch,
-                            modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp)
-                        ) { Text("🔍 Найти свежие") }
-                    }
-                    Spacer(Modifier.height(4.dp))
-
-                    g.items.forEach { item ->
+                lazyItems(g.items, key = { it.magnet + it.title }) { item ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(buildSpec(item), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                Text(item.title, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    item.title,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Spacer(Modifier.width(6.dp))
                             Button(
                                 onClick = { onPlay(item); onClose() },
-                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
+                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp),
                                 contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Text("▶", fontSize = 14.sp)
-                            }
+                            ) { Text("▶", fontSize = 14.sp) }
                             Spacer(Modifier.width(4.dp))
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -352,7 +418,7 @@ private fun DetailsDialog(
                                     .height(36.dp)
                                     .width(44.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f)
+                                    .tvFocusable(cornerRadius = 8.dp)
                                     .combinedClickable(
                                         enabled = quickCastMagnet == null,
                                         onClick = {
@@ -375,10 +441,7 @@ private fun DetailsDialog(
                                     )
                             ) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        if (quickCastMagnet == item.magnet) "⏳" else "📺",
-                                        fontSize = 14.sp
-                                    )
+                                    Text(if (quickCastMagnet == item.magnet) "⏳" else "📺", fontSize = 14.sp)
                                 }
                             }
                             Spacer(Modifier.width(4.dp))
@@ -389,11 +452,9 @@ private fun DetailsDialog(
                                         ctx.toast("В метки: ${item.title}")
                                     }
                                 },
-                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
+                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp),
                                 contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Text("🔖", fontSize = 14.sp)
-                            }
+                            ) { Text("🔖", fontSize = 14.sp) }
                             Spacer(Modifier.width(4.dp))
                             Button(
                                 onClick = {
@@ -406,7 +467,7 @@ private fun DetailsDialog(
                                             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                                 try { TorrentRepository.preload(h, 5, 4) } catch (_: Exception) {}
                                             }
-                                            var got: List<com.garickbox.jecwebgo.domain.TorrentFile> = emptyList()
+                                            var got: List<TorrentFile> = emptyList()
                                             val deadline = System.currentTimeMillis() + 20000L
                                             while (System.currentTimeMillis() < deadline && got.isEmpty()) {
                                                 got = TorrentRepository.getFiles(h)
@@ -424,18 +485,21 @@ private fun DetailsDialog(
                                         }
                                     }
                                 },
-                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.04f),
+                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp),
                                 contentPadding = PaddingValues(0.dp)
-                            ) {
-                                Text("⬇", fontSize = 14.sp)
-                            }
+                            ) { Text("⬇", fontSize = 14.sp) }
                         }
                         HorizontalDivider()
                     }
-                    Spacer(Modifier.height(8.dp))
+                }
+
+                item(key = "close") {
                     OutlinedButton(
                         onClick = onClose,
-                        modifier = Modifier.fillMaxWidth().tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.01f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                            .tvFocusable(cornerRadius = 8.dp)
                     ) {
                         Text("Закрыть")
                     }

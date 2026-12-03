@@ -50,6 +50,8 @@ fun SearchScreen(
     pendingQuery: String? = null,
     onQueryConsumed: () -> Unit = {},
     resetKey: Int = 0,
+    isTv: Boolean = false,
+    isLowRam: Boolean = false,
     vm: SearchViewModel = viewModel()
 ) {
     val s by vm.state.collectAsState()
@@ -127,30 +129,45 @@ fun SearchScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().padding(top = 4.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-        OutlinedTextField(
-            value = s.query,
-            onValueChange = vm::onQuery,
-            modifier = Modifier
-                .fillMaxWidth()
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                        focusManager.moveFocus(FocusDirection.Down)
-                        true
-                    } else false
+    Column(Modifier.fillMaxSize().padding(top = 8.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = s.query,
+                onValueChange = vm::onQuery,
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                            focusManager.moveFocus(FocusDirection.Down)
+                            true
+                        } else false
+                    },
+                placeholder = { Text("Поиск фильмов и сериалов…") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { vm.search(); keyboard?.hide() }),
+                trailingIcon = {
+                    IconButton(
+                        onClick = { vm.search(); keyboard?.hide() },
+                        modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp)
+                    ) { Icon(Icons.Filled.Search, "search") }
                 },
-            placeholder = { Text("Поиск фильмов и сериалов…") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { vm.search(); keyboard?.hide() }),
-            trailingIcon = {
-                IconButton(
-                    onClick = { vm.search(); keyboard?.hide() },
-                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f)
-                ) { Icon(Icons.Filled.Search, "search") }
-            },
-            shape = RoundedCornerShape(12.dp)
-        )
+                shape = RoundedCornerShape(12.dp)
+            )
+            if (isTv) {
+                Button(
+                    onClick = { showAi = true },
+                    modifier = Modifier.height(52.dp).tvFocusable(cornerRadius = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp)
+                ) {
+                    Text("🤖 ИИ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -158,6 +175,7 @@ fun SearchScreen(
                 s.error != null -> Text("Ошибка: ${s.error}", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
                 s.items.isEmpty() && s.query.isNotBlank() -> Text("Ничего не найдено", Modifier.padding(12.dp))
                 s.query.isBlank() && s.items.isEmpty() -> GenreGrid(
+                    isLowRam = isLowRam || isTv,
                     onGenreClick = { g ->
                         sheetReq = SheetReq(g.name, g.emoji) {
                             com.garickbox.jecwebgo.data.network.TmdbCache.byGenre(ctx, g.id)
@@ -209,13 +227,15 @@ fun SearchScreen(
             }
         }
     }
-        FloatingActionButton(
-            onClick = { showAi = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .tvFocusable(cornerRadius = 16.dp, scaleOnFocus = 1.05f)
-        ) { Text("🤖", fontSize = 20.sp) }
+        if (!isTv) {
+            FloatingActionButton(
+                onClick = { showAi = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .tvFocusable(cornerRadius = 16.dp)
+            ) { Text("🤖", fontSize = 20.sp) }
+        }
         if (showAi) AiSheet(
             onDismiss = { showAi = false },
             onSearch = { q, _ -> vm.onQuery(q); vm.search(); showAi = false }
