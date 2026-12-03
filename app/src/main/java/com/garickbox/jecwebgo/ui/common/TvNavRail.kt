@@ -1,5 +1,6 @@
 package com.garickbox.jecwebgo.ui.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -58,9 +62,11 @@ data class TvNavItem(
     val icon: ImageVector
 )
 
-private val TvTopBg = Color(0xFF0E1118)
-private val TvAccent = Color(0xFF00D4FF)
-private val TvTabShape = RoundedCornerShape(8.dp)
+private val TopBarScrim = Brush.verticalGradient(
+    0.0f to Color(0xEC07080D),
+    0.55f to Color(0x8807080D),
+    1.0f to Color.Transparent
+)
 
 @Composable
 fun TvTopBar(
@@ -98,11 +104,11 @@ fun TvTopBar(
         }
     }
 
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .background(TvTopBg)
+            .height(64.dp)
+            .background(TopBarScrim)
             .focusGroup()
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
@@ -110,147 +116,181 @@ fun TvTopBar(
                     true
                 } else false
             }
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 24.dp, vertical = 10.dp)
     ) {
-        Text(
-            text = "JecWeb TV",
-            color = TvAccent,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(end = 6.dp)
-        )
-
-        items.forEach { item ->
-            val selected = item.id == selectedId
-            val bg = if (selected) Color(0xFF1E3A4C) else Color(0xFF171B26)
-            val tint = if (selected) Color.White else Color(0xFFB4BCD0)
-            Row(
-                modifier = Modifier
-                    .height(32.dp)
-                    .tvFocusable(
-                        focusedBorderColor = TvAccent,
-                        cornerRadius = 8.dp,
-                        borderWidth = 2.5.dp
-                    )
-                    .clip(TvTabShape)
-                    .background(bg)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onSelect(item) }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = item.icon,
-                    contentDescription = item.label,
-                    tint = if (selected) TvAccent else tint,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = item.label,
-                    color = tint,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(Modifier.weight(1f))
-
-        // Единый умный индикатор состояния (подробные пробы — в Настройках)
-        val (dotColor, statusText, clickableRestart) = when {
-            tsAlive == false -> Triple(Color(0xFFE53935), "TS ✕", true)
-            netAlive == false -> Triple(Color(0xFFFFB300), "Офлайн", false)
-            tsAlive == true -> Triple(Color(0xFF4CAF50), "Готово", false)
-            else -> Triple(Color(0xFF788090), "Запуск...", false)
-        }
+        // Левый мягкий бренд-бейдж (ALPAC dot + wordmark)
         Row(
+            modifier = Modifier.align(Alignment.CenterStart),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier
-                .clip(TvTabShape)
-                .then(
-                    if (clickableRestart) {
-                        Modifier
-                            .background(Color(0xFF2B171A))
-                            .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 8.dp, borderWidth = 2.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .background(
+                        Brush.linearGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)),
+                        CircleShape
+                    )
+            )
+            Text(
+                text = "JecWeb",
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.3.sp
+            )
+        }
+
+        // Центральная плавающая стеклянная капсула вкладок (белая активная пилюля как в ALPAC)
+        Surface(
+            modifier = Modifier.align(Alignment.Center),
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xBC10121C),
+            border = BorderStroke(1.dp, TvCinema.BorderSubtle)
+        ) {
+            Row(
+                modifier = Modifier.padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items.forEach { item ->
+                    val selected = item.id == selectedId
+                    val pillBg = if (selected) Color.White else Color.Transparent
+                    val pillText = if (selected) Color(0xFF0B0D14) else Color(0xFFC2C7D6)
+                    Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .tvFocusable(
+                                focusedBorderColor = if (selected) Color.White else TvCinema.Accent,
+                                cornerRadius = 20.dp,
+                                borderWidth = 2.dp,
+                                scaleOnFocus = 1.04f
+                            )
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(pillBg)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
-                            ) {
-                                ctx.toast("Перезапуск TorrServer...")
-                                scope.launch {
-                                    val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                                        TorrServerLauncher.start(ctx.applicationContext)
-                                        delay(2000)
-                                        TorrentRepository.isAlive()
-                                    }
-                                    tsAlive = ok
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    } else {
-                        Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                            ) { onSelect(item) }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = pillText,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = item.label,
+                            color = pillText,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                )
-        ) {
-            Box(Modifier.size(7.dp).background(dotColor, CircleShape))
-            Text(statusText, fontSize = 11.sp, color = Color(0xFFB4BCD0), fontWeight = FontWeight.Medium)
+                }
+            }
         }
 
-        Spacer(Modifier.width(2.dp))
-
-        Box(
-            modifier = Modifier
-                .height(32.dp)
-                .tvFocusable(
-                    focusedBorderColor = TvAccent,
-                    cornerRadius = 8.dp,
-                    borderWidth = 2.5.dp
-                )
-                .clip(TvTabShape)
-                .background(Color(0xFF171B26))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onRefresh
-                )
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center
+        // Правый блок: лаконичный статус + круговые стеклянные действия
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("🔄 Обновить", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Medium)
-        }
+            val (dotColor, statusText, clickableRestart) = when {
+                tsAlive == false -> Triple(Color(0xFFFF6B6B), "TS ✕", true)
+                netAlive == false -> Triple(TvCinema.Gold, "Офлайн", false)
+                tsAlive == true -> Triple(TvCinema.Mint, "Готово", false)
+                else -> Triple(TvCinema.Muted, "Запуск…", false)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .then(
+                        if (clickableRestart) {
+                            Modifier
+                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.dp)
+                                .background(Color(0xCC2C1519))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    ctx.toast("Перезапуск TorrServer…")
+                                    scope.launch {
+                                        val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                            TorrServerLauncher.start(ctx.applicationContext)
+                                            delay(2000)
+                                            TorrentRepository.isAlive()
+                                        }
+                                        tsAlive = ok
+                                    }
+                                }
+                                .padding(horizontal = 10.dp)
+                        } else {
+                            Modifier
+                                .background(Color(0x8810131C))
+                                .padding(horizontal = 10.dp)
+                        }
+                    )
+            ) {
+                Box(Modifier.size(7.dp).background(dotColor, CircleShape))
+                Text(
+                    statusText,
+                    fontSize = 11.sp,
+                    color = Color(0xFFD2D7E5),
+                    fontWeight = FontWeight.Medium
+                )
+            }
 
-        if (onOpenSettings != null) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .tvFocusable(
-                        focusedBorderColor = TvAccent,
-                        cornerRadius = 8.dp,
-                        borderWidth = 2.5.dp
-                    )
-                    .clip(TvTabShape)
-                    .background(if (settingsSelected) Color(0xFF1E3A4C) else Color(0xFF171B26))
+                    .size(34.dp)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+                    .clip(CircleShape)
+                    .background(Color(0xB8141824))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onOpenSettings
+                        onClick = onRefresh
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Настройки",
-                    tint = if (settingsSelected) TvAccent else Color(0xFFB4BCD0),
-                    modifier = Modifier.size(17.dp)
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Обновить",
+                    tint = Color(0xFFE0E4F0),
+                    modifier = Modifier.size(16.dp)
                 )
+            }
+
+            if (onOpenSettings != null) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+                        .clip(CircleShape)
+                        .background(if (settingsSelected) Color.White else Color(0xB8141824))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenSettings
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Настройки",
+                        tint = if (settingsSelected) Color(0xFF0B0D14) else Color(0xFFE0E4F0),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }

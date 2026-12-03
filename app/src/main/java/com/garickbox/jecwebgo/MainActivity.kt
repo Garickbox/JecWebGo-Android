@@ -329,46 +329,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Column(
+                Box(
                     Modifier
                         .fillMaxSize()
                         .then(
                             if (isTvUi && subRoute != "player") {
-                                Modifier.background(Color(0xFF0A0A0A)).padding(overscanPad)
+                                Modifier.background(Color(0xFF07080D)).padding(overscanPad)
                             } else Modifier
                         )
                 ) {
-                    if (isTvUi && !inSubroute && !hideNavBar) {
-                        TvTopBar(
-                            items = tvNavItems,
-                            selectedId = selectedTvRoute,
-                            onSelect = { item ->
-                                if (item.id in setOf("settings", "about")) {
-                                    nav.navigate(item.id) { launchSingleTop = true }
-                                } else {
-                                    val idx = tabs.indexOfFirst { it.route == item.id }
-                                    if (idx >= 0) {
-                                        if (tvPageIdx == idx) {
-                                            if (item.id == "search") searchResetKey++
-                                            jumpToTvContent()
-                                        } else {
-                                            tvPageIdx = idx
-                                        }
-                                    }
-                                }
-                            },
-                            onRefresh = {
-                                tvPageIdx = 0
-                                tvRefreshNonce++
-                            },
-                            onOpenSettings = {
-                                nav.navigate("settings") { launchSingleTop = true }
-                            },
-                            settingsSelected = selectedTvRoute == "settings",
-                            onMoveDown = jumpToTvContent
-                        )
-                    }
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Box(Modifier.fillMaxSize()) {
                         if (isTvUi) {
                             Box(
                                 Modifier
@@ -584,6 +554,37 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         }  // key(layoutReloadKey) NavBar
+                    }
+                    if (isTvUi && !inSubroute && !hideNavBar) {
+                        TvTopBar(
+                            items = tvNavItems,
+                            selectedId = selectedTvRoute,
+                            onSelect = { item ->
+                                if (item.id in setOf("settings", "about")) {
+                                    nav.navigate(item.id) { launchSingleTop = true }
+                                } else {
+                                    val idx = tabs.indexOfFirst { it.route == item.id }
+                                    if (idx >= 0) {
+                                        if (tvPageIdx == idx) {
+                                            if (item.id == "search") searchResetKey++
+                                            jumpToTvContent()
+                                        } else {
+                                            tvPageIdx = idx
+                                        }
+                                    }
+                                }
+                            },
+                            onRefresh = {
+                                tvPageIdx = 0
+                                tvRefreshNonce++
+                            },
+                            onOpenSettings = {
+                                nav.navigate("settings") { launchSingleTop = true }
+                            },
+                            settingsSelected = selectedTvRoute == "settings",
+                            onMoveDown = jumpToTvContent,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
                     }
                 }
             }

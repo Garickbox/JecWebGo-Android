@@ -3,6 +3,9 @@ package com.garickbox.jecwebgo.ui.home
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -15,9 +18,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -53,35 +58,67 @@ import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.domain.TorrentRepository
 import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
+import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.ui.player.PendingPlayer
 import com.garickbox.jecwebgo.util.MagnetUtil
 import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
-private val PosterCardShape = RoundedCornerShape(10.dp)
-private val PosterBadgeShape = RoundedCornerShape(6.dp)
-private val PosterCardBg = Color(0xFF181A22)
-private val PosterRatingBg = Color(0xFFFFC107)
-private val TvAccent = Color(0xFF00D4FF)
-private val TvPanelBg = Color(0xFF111520)
-private val TvCardSurface = Color(0xFF171C2A)
+private val PosterCardShape = RoundedCornerShape(14.dp)
+private val PosterCardBg = Color(0xFF121520)
+private val PosterBadgeShape = RoundedCornerShape(8.dp)
 private val PosterScrimBrush = Brush.verticalGradient(
-    listOf(Color.Transparent, Color(0xE0000000))
+    0.0f to Color.Transparent,
+    0.55f to Color.Transparent,
+    1.0f to Color(0xD807080D)
+)
+private val HeroHorizontalMelt = Brush.horizontalGradient(
+    0.0f to Color(0xFF07080D),
+    0.34f to Color(0xEC07080D),
+    0.58f to Color(0x8807080D),
+    0.84f to Color(0x2207080D),
+    1.0f to Color.Transparent
+)
+private val HeroVerticalMelt = Brush.verticalGradient(
+    0.0f to Color(0x7007080D),
+    0.22f to Color.Transparent,
+    0.56f to Color.Transparent,
+    0.85f to Color(0xBF07080D),
+    1.0f to Color(0xFF07080D)
+)
+private val DetailsHorizontalMelt = Brush.horizontalGradient(
+    0.0f to Color(0xFF07080D),
+    0.36f to Color(0xEE07080D),
+    0.66f to Color(0x8807080D),
+    1.0f to Color(0x1407080D)
+)
+private val DetailsVerticalMelt = Brush.verticalGradient(
+    0.0f to Color(0x4507080D),
+    0.55f to Color.Transparent,
+    0.86f to Color(0xD807080D),
+    1.0f to Color(0xFF07080D)
 )
 
 private enum class TvHomeFilter(val label: String) {
     ALL("Все"),
     CONTINUE("▶ Продолжить"),
-    BOOKMARKS("🔖 Закладки"),
+    BOOKMARKS("🔖 Избранное"),
     MOVIE("Фильмы"),
     SERIAL("Сериалы"),
     ANIME("Аниме"),
     CARTOON("Мульты")
 }
+
+private data class CinemaShelf(
+    val id: String,
+    val title: String,
+    val items: List<GroupedTorrent>
+)
 
 private fun posterUrl(poster: String): String {
     if (poster.isBlank()) return ""
@@ -96,6 +133,15 @@ private fun formatResumeMmSs(ms: Long): String {
     val m = (totalSec % 3600L) / 60L
     val sec = totalSec % 60L
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+private fun mediaTypeLabel(mediaType: String): String = when (mediaType) {
+    "serial" -> "СЕРИАЛ"
+    "anime" -> "АНИМЕ"
+    "cartoon" -> "МУЛЬТ"
+    "docu" -> "ДОК"
+    "movie" -> "ФИЛЬМ"
+    else -> ""
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,12 +162,20 @@ fun HomeScreen(
     val firstPosterFocus = contentFocusRequester ?: localContentFocus
     var didAutoFocusTv by remember { mutableStateOf(false) }
 
+    var viewCatalogGrid by remember { mutableStateOf(false) }
     var activeFilter by remember { mutableStateOf(TvHomeFilter.ALL) }
+
+    var pendingFocusGroup by remember { mutableStateOf<GroupedTorrent?>(null) }
     var focusedGroup by remember { mutableStateOf<GroupedTorrent?>(null) }
+
     var playLogs by remember { mutableStateOf<List<PlayLogEntry>>(emptyList()) }
     var bookmarks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
     var userDataNonce by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<GroupedTorrent?>(null) }
+
+    BackHandler(enabled = isTv && viewCatalogGrid && selected == null) {
+        viewCatalogGrid = false
+    }
 
     LaunchedEffect(tvRefreshNonce) {
         if (tvRefreshNonce > 0) vm.refresh()
@@ -132,6 +186,12 @@ fun HomeScreen(
             playLogs = runCatching { PlayLogStore.list(ctx).reversed() }.getOrDefault(emptyList())
             bookmarks = runCatching { BookmarkStore.list(ctx).reversed() }.getOrDefault(emptyList())
         }
+    }
+
+    LaunchedEffect(pendingFocusGroup) {
+        val next = pendingFocusGroup ?: return@LaunchedEffect
+        delay(85)
+        focusedGroup = next
     }
 
     val bookmarkedMagnets = remember(bookmarks) {
@@ -158,92 +218,153 @@ fun HomeScreen(
         return null
     }
 
-    fun isGroupBookmarked(g: GroupedTorrent): Boolean {
-        return g.items.any { it.magnet in bookmarkedMagnets }
+    fun isGroupBookmarked(g: GroupedTorrent): Boolean = g.items.any { it.magnet in bookmarkedMagnets }
+
+    fun toggleBookmarkGroup(g: GroupedTorrent) {
+        val primary = g.items.maxByOrNull { it.seeds } ?: g.items.firstOrNull() ?: return
+        scope.launch {
+            if (isGroupBookmarked(g)) {
+                for (it in g.items) {
+                    if (it.magnet in bookmarkedMagnets) BookmarkStore.removeByMagnet(ctx, it.magnet)
+                }
+                ctx.toast("Убрано из избранного")
+            } else {
+                BookmarkStore.addRaw(ctx, g.cleanTitle, primary.magnet)
+                ctx.toast("Добавлено в избранное: ${g.cleanTitle}")
+            }
+            userDataNonce++
+        }
     }
 
-    val displayItems = remember(s.items, isTv, activeFilter, playLogs, bookmarks) {
+    fun smartPlayGroup(g: GroupedTorrent) {
+        val log = matchLogForGroup(g)
+        val matchedItem = if (log != null) {
+            g.items.firstOrNull {
+                it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true))
+            }
+        } else null
+        val chosen = matchedItem ?: g.items.sortedByDescending { it.seeds }.firstOrNull() ?: return
+        val prefIdx = log?.fileIndex?.takeIf { it > 0 }
+        PlayActions.playPhone(ctx, scope, chosen.magnet, chosen.title, chosen.poster, chosen.description, preferredFileIndex = prefIdx)
+    }
+
+    val continueGroups = remember(s.items, isTv, playLogs) {
+        if (!isTv) return@remember emptyList()
+        val out = mutableListOf<GroupedTorrent>()
+        val seenKeys = HashSet<String>()
+        for (log in playLogs) {
+            val keyId = log.magnet.ifBlank { log.hash }
+            if (keyId.isBlank() || !seenKeys.add(keyId)) continue
+            val matched = s.items.firstOrNull { g ->
+                g.items.any { it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true)) }
+            }
+            if (matched != null) {
+                out.add(matched)
+            } else if (log.magnet.startsWith("magnet:")) {
+                val synthetic = TorrentItem(
+                    title = log.title,
+                    magnet = log.magnet,
+                    category = if (log.fileIndex > 1) "serial" else "movie"
+                )
+                out.add(
+                    GroupedTorrent(
+                        cleanTitle = TitleUtil.cleanTitle(log.title),
+                        year = "",
+                        poster = "",
+                        rating = 0.0,
+                        genre = log.fileName.takeIf { it.isNotBlank() } ?: "Из истории",
+                        description = "",
+                        director = "",
+                        actors = "",
+                        mediaType = if (log.fileIndex > 1) "serial" else "movie",
+                        items = listOf(synthetic)
+                    )
+                )
+            }
+        }
+        out
+    }
+
+    val bookmarkGroups = remember(s.items, isTv, bookmarks) {
+        if (!isTv) return@remember emptyList()
+        val out = mutableListOf<GroupedTorrent>()
+        val seen = HashSet<String>()
+        for (b in bookmarks) {
+            if (b.magnet.isBlank() || !seen.add(b.magnet)) continue
+            val matched = s.items.firstOrNull { g -> g.items.any { it.magnet == b.magnet } }
+            if (matched != null) {
+                out.add(matched)
+            } else {
+                val synthetic = TorrentItem(title = b.title, magnet = b.magnet)
+                out.add(
+                    GroupedTorrent(
+                        cleanTitle = TitleUtil.cleanTitle(b.title),
+                        year = "",
+                        poster = "",
+                        rating = 0.0,
+                        genre = "Избранное",
+                        description = "",
+                        director = "",
+                        actors = "",
+                        mediaType = "movie",
+                        items = listOf(synthetic)
+                    )
+                )
+            }
+        }
+        out
+    }
+
+    val cinemaShelves = remember(s.items, isTv, continueGroups, bookmarkGroups) {
+        if (!isTv || s.items.isEmpty()) return@remember emptyList()
+        val shelves = mutableListOf<CinemaShelf>()
+        if (continueGroups.isNotEmpty()) {
+            shelves.add(CinemaShelf("continue", "Продолжить просмотр", continueGroups.take(24)))
+        }
+        if (bookmarkGroups.isNotEmpty()) {
+            shelves.add(CinemaShelf("bookmarks", "Избранное", bookmarkGroups.take(24)))
+        }
+        val popular = s.items
+            .sortedByDescending { (it.rating * 12.0) + it.maxSeeds.coerceAtMost(200) * 0.15 }
+            .take(28)
+        if (popular.isNotEmpty()) shelves.add(CinemaShelf("popular", "Сейчас популярно", popular))
+
+        val movies = s.items.filter { it.mediaType == "movie" }.take(36)
+        if (movies.isNotEmpty()) shelves.add(CinemaShelf("movies", "Фильмы", movies))
+
+        val serials = s.items.filter { it.mediaType == "serial" }.take(36)
+        if (serials.isNotEmpty()) shelves.add(CinemaShelf("serials", "Сериалы", serials))
+
+        val anime = s.items.filter { it.mediaType == "anime" }.take(36)
+        if (anime.isNotEmpty()) shelves.add(CinemaShelf("anime", "Аниме", anime))
+
+        val cartoons = s.items.filter { it.mediaType == "cartoon" }.take(36)
+        if (cartoons.isNotEmpty()) shelves.add(CinemaShelf("cartoons", "Мультфильмы и семейное", cartoons))
+
+        shelves
+    }
+
+    val displayGridItems = remember(s.items, isTv, activeFilter, continueGroups, bookmarkGroups) {
         if (!isTv) return@remember s.items
         when (activeFilter) {
             TvHomeFilter.ALL -> s.items
+            TvHomeFilter.CONTINUE -> continueGroups
+            TvHomeFilter.BOOKMARKS -> bookmarkGroups
             TvHomeFilter.MOVIE -> s.items.filter { it.mediaType == "movie" }
             TvHomeFilter.SERIAL -> s.items.filter { it.mediaType == "serial" }
             TvHomeFilter.ANIME -> s.items.filter { it.mediaType == "anime" }
             TvHomeFilter.CARTOON -> s.items.filter { it.mediaType == "cartoon" }
-            TvHomeFilter.CONTINUE -> {
-                val out = mutableListOf<GroupedTorrent>()
-                val seenKeys = HashSet<String>()
-                for (log in playLogs) {
-                    val keyId = log.magnet.ifBlank { log.hash }
-                    if (keyId.isBlank() || !seenKeys.add(keyId)) continue
-                    val matched = s.items.firstOrNull { g ->
-                        g.items.any { it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true)) }
-                    }
-                    if (matched != null) {
-                        out.add(matched)
-                    } else if (log.magnet.startsWith("magnet:")) {
-                        val synthetic = TorrentItem(
-                            title = log.title,
-                            magnet = log.magnet,
-                            category = if (log.fileIndex > 1) "serial" else "movie"
-                        )
-                        out.add(
-                            GroupedTorrent(
-                                cleanTitle = TitleUtil.cleanTitle(log.title),
-                                year = "",
-                                poster = "",
-                                rating = 0.0,
-                                genre = log.fileName.takeIf { it.isNotBlank() } ?: "Из истории",
-                                description = "",
-                                director = "",
-                                actors = "",
-                                mediaType = if (log.fileIndex > 1) "serial" else "movie",
-                                items = listOf(synthetic)
-                            )
-                        )
-                    }
-                }
-                out
-            }
-            TvHomeFilter.BOOKMARKS -> {
-                val out = mutableListOf<GroupedTorrent>()
-                val seen = HashSet<String>()
-                for (b in bookmarks) {
-                    if (b.magnet.isBlank() || !seen.add(b.magnet)) continue
-                    val matched = s.items.firstOrNull { g -> g.items.any { it.magnet == b.magnet } }
-                    if (matched != null) {
-                        out.add(matched)
-                    } else {
-                        val synthetic = TorrentItem(title = b.title, magnet = b.magnet)
-                        out.add(
-                            GroupedTorrent(
-                                cleanTitle = TitleUtil.cleanTitle(b.title),
-                                year = "",
-                                poster = "",
-                                rating = 0.0,
-                                genre = "Закладка",
-                                description = "",
-                                director = "",
-                                actors = "",
-                                mediaType = "movie",
-                                items = listOf(synthetic)
-                            )
-                        )
-                    }
-                }
-                out
-            }
         }
     }
 
-    LaunchedEffect(isTv, s.loading, displayItems.isNotEmpty(), activeFilter) {
-        if (isTv && !s.loading && displayItems.isNotEmpty()) {
-            if (focusedGroup == null || focusedGroup !in displayItems) {
-                focusedGroup = displayItems.firstOrNull()
+    LaunchedEffect(isTv, s.loading, cinemaShelves.isNotEmpty(), viewCatalogGrid) {
+        if (isTv && !s.loading && s.items.isNotEmpty()) {
+            if (focusedGroup == null) {
+                focusedGroup = cinemaShelves.firstOrNull()?.items?.firstOrNull() ?: s.items.firstOrNull()
             }
             if (!didAutoFocusTv) {
                 didAutoFocusTv = true
-                kotlinx.coroutines.delay(80)
+                delay(90)
                 runCatching { firstPosterFocus.requestFocus() }
             }
         }
@@ -270,213 +391,290 @@ fun HomeScreen(
         onDispose { homeLifecycle.lifecycle.removeObserver(obs) }
     }
 
-    val content: @Composable () -> Unit = {
-        Column(Modifier.fillMaxSize()) {
-            if (isTv) {
-                // Панель категорий + «Продолжить» / «Закладки»
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    lazyItems(TvHomeFilter.entries, key = { it.name }) { flt ->
-                        val isSel = activeFilter == flt
-                        val extraCount = when (flt) {
-                            TvHomeFilter.CONTINUE -> if (playLogs.isNotEmpty()) " (${playLogs.count { it.magnet.startsWith("magnet:") }})" else ""
-                            TvHomeFilter.BOOKMARKS -> if (bookmarks.isNotEmpty()) " (${bookmarks.size})" else ""
-                            else -> ""
-                        }
-                        Box(
+    if (isTv) {
+        Box(Modifier.fillMaxSize().background(TvCinema.Bg)) {
+            when {
+                s.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    CircularProgressIndicator(color = TvCinema.Accent)
+                }
+                s.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(s.error ?: "База раздач пока пуста", color = TvCinema.Muted, fontSize = 15.sp)
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { vm.refresh() },
+                            colors = ButtonDefaults.buttonColors(containerColor = TvCinema.Accent),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
-                                .height(30.dp)
-                                .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 8.dp, borderWidth = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) Color(0xFF1E3A4C) else Color(0xFF141822))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { activeFilter = flt }
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${flt.label}$extraCount",
-                                fontSize = 11.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSel) Color.White else Color(0xFFB4BCD0),
-                                maxLines = 1
-                            )
-                        }
+                                .focusRequester(firstPosterFocus)
+                                .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 14.dp, liteMode = isLowRam)
+                        ) { Text("Загрузить каталог", fontWeight = FontWeight.Bold) }
                     }
                 }
-
-                // Лёгкий Spotlight-инфобар фиксированной высоты (0 лишних битмапов на 32-bit ТВ)
-                val spot = focusedGroup ?: displayItems.firstOrNull()
-                val spotLog = remember(spot, playLogs) { spot?.let { matchLogForGroup(it) } }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(74.dp)
-                        .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(TvPanelBg)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    if (spot != null) {
-                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                viewCatalogGrid -> {
+                    // Полный каталог 5 колонок в мягкой палитре ALPAC
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = 64.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusGroup()
+                                .padding(horizontal = 24.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(TvCinema.SurfaceRaised)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { viewCatalogGrid = false }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = spot.cleanTitle,
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (spot.year.isNotBlank()) {
-                                    Text(spot.year, color = Color(0xFF9EA6B8), fontSize = 12.sp)
-                                }
-                                if (spot.rating > 0.0) {
-                                    Text("★ ${"%.1f".format(spot.rating)}", color = PosterRatingBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                                if (spot.genre.isNotBlank()) {
-                                    Text(
-                                        spot.genre,
-                                        color = TvAccent.copy(alpha = 0.9f),
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    "· ${spot.count} разд.",
-                                    color = Color(0xFF8C95A8),
-                                    fontSize = 11.sp
-                                )
-                                if (spotLog != null && spotLog.position > 30_000L) {
-                                    val ep = if (spotLog.fileIndex > 1) "S·#${spotLog.fileIndex} " else ""
+                                Text("← Полки", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            LazyRow(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                lazyItems(TvHomeFilter.entries, key = { it.name }) { flt ->
+                                    val isSel = activeFilter == flt
                                     Box(
-                                        Modifier
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(TvAccent.copy(alpha = 0.2f))
-                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .tvFocusable(
+                                                focusedBorderColor = if (isSel) Color.White else TvCinema.Accent,
+                                                cornerRadius = 18.dp,
+                                                borderWidth = 2.dp,
+                                                liteMode = isLowRam
+                                            )
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(if (isSel) Color.White else TvCinema.Surface)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) { activeFilter = flt }
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            "▶ ${ep}${formatResumeMmSs(spotLog.position)}",
-                                            color = TvAccent,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
+                                            text = flt.label,
+                                            color = if (isSel) Color(0xFF0B0D14) else Color(0xFFD2D7E5),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
                                         )
                                     }
                                 }
                             }
-                            val subLine = spot.description.ifBlank {
-                                listOfNotNull(
-                                    spot.director.takeIf { it.isNotBlank() }?.let { "Реж.: $it" },
-                                    spot.actors.takeIf { it.isNotBlank() }
-                                ).joinToString(" · ")
-                            }
                             Text(
-                                text = subLine.ifBlank { "Нажмите OK для выбора раздачи и запуска просмотра" },
-                                color = Color(0xFFA8B0C2),
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                "${displayGridItems.size}",
+                                color = TvCinema.Muted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-                    } else {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                            Text("Выберите фильм или сериал", color = Color(0xFF8C95A8), fontSize = 13.sp)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-            }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    s.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-                    s.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(s.error ?: "Нет данных", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { vm.refresh() },
-                                modifier = Modifier
-                                    .focusRequester(firstPosterFocus)
-                                    .tvFocusable(cornerRadius = 10.dp)
-                            ) { Text("Загрузить") }
-                        }
-                    }
-                    displayItems.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            val emptyText = when (activeFilter) {
-                                TvHomeFilter.CONTINUE -> "Нет сохранённой истории просмотра"
-                                TvHomeFilter.BOOKMARKS -> "Закладок пока нет — добавляйте фильмы кнопкой 🔖"
-                                else -> "В этой категории пока пусто"
+                        if (displayGridItems.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("В этой категории пока пусто", color = TvCinema.Muted, fontSize = 14.sp)
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(
+                                        onClick = { activeFilter = TvHomeFilter.ALL },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TvCinema.Accent),
+                                        modifier = Modifier.tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, liteMode = isLowRam)
+                                    ) { Text("Показать все") }
+                                }
                             }
-                            Text(emptyText, color = Color(0xFFA8B0C2), fontSize = 14.sp)
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { activeFilter = TvHomeFilter.ALL },
-                                modifier = Modifier
-                                    .focusRequester(firstPosterFocus)
-                                    .tvFocusable(cornerRadius = 10.dp)
-                            ) { Text("Показать все") }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(5),
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+                                contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                gridItemsIndexed(
+                                    displayGridItems,
+                                    key = { idx, g -> "grid_${activeFilter.name}_${g.cleanTitle}|${g.year}|$idx" }
+                                ) { _, g ->
+                                    val logMatch = matchLogForGroup(g)
+                                    val progress = if (logMatch != null && logMatch.duration > 0L && logMatch.position > 20_000L) {
+                                        (logMatch.position.toFloat() / logMatch.duration.toFloat()).coerceIn(0.04f, 1f)
+                                    } else 0f
+                                    TvCinemaPosterCard(
+                                        g = g,
+                                        isLowRam = isLowRam,
+                                        progressFraction = progress,
+                                        isBookmarked = isGroupBookmarked(g),
+                                        resumeBadge = logMatch?.takeIf { it.position > 20_000L }?.let { formatResumeMmSs(it.position) },
+                                        fillWidth = true,
+                                        onClick = { selected = g }
+                                    )
+                                }
+                            }
                         }
                     }
-                    else -> LazyVerticalGrid(
-                        columns = if (isTv) GridCells.Fixed(5) else GridCells.Adaptive(minSize = 140.dp),
-                        modifier = Modifier.fillMaxSize().padding(horizontal = if (isTv) 12.dp else 8.dp),
-                        contentPadding = PaddingValues(
-                            top = if (isTv) 2.dp else 44.dp,
-                            bottom = if (isTv) 18.dp else 96.dp
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
+                }
+                else -> {
+                    // ALPAC-стиль: полноэкранный живой Hero + плавные горизонтальные полки
+                    val hero = focusedGroup ?: cinemaShelves.firstOrNull()?.items?.firstOrNull() ?: s.items.first()
+                    val heroLog = matchLogForGroup(hero)
+                    val heroBookmarked = isGroupBookmarked(hero)
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 32.dp)
                     ) {
-                        itemsIndexed(
-                            displayItems,
-                            key = { idx, g -> "${activeFilter.name}_${g.cleanTitle}|${g.year}|$idx" }
-                        ) { idx, g ->
-                            val logMatch = if (isTv) matchLogForGroup(g) else null
-                            val progress = if (logMatch != null && logMatch.duration > 0L && logMatch.position > 30_000L) {
-                                (logMatch.position.toFloat() / logMatch.duration.toFloat()).coerceIn(0.03f, 1f)
-                            } else 0f
-                            val isBookmarked = isTv && isGroupBookmarked(g)
-                            val cardMod = (if (idx == 0) Modifier.focusRequester(firstPosterFocus) else Modifier)
-                                .then(
-                                    if (isTv) Modifier.onFocusChanged { st ->
-                                        if (st.hasFocus) focusedGroup = g
-                                    } else Modifier
-                                )
-                            GroupCard(
-                                g = g,
-                                isLowRam = isLowRam || isTv,
-                                progressFraction = progress,
-                                isBookmarked = isBookmarked,
-                                modifier = cardMod
-                            ) { selected = g }
+                        item(key = "cinema_hero") {
+                            TvCinemaHeroBanner(
+                                g = hero,
+                                savedLog = heroLog,
+                                isBookmarked = heroBookmarked,
+                                isLowRam = isLowRam,
+                                totalCatalogCount = s.items.size,
+                                onPlayNow = { smartPlayGroup(hero) },
+                                onOpenDetails = { selected = hero },
+                                onToggleBookmark = { toggleBookmarkGroup(hero) },
+                                onOpenCatalogGrid = { viewCatalogGrid = true }
+                            )
+                        }
+
+                        cinemaShelves.forEachIndexed { shelfIdx, shelf ->
+                            item(key = "shelf_${shelf.id}") {
+                                Column(Modifier.fillMaxWidth().padding(top = if (shelfIdx == 0) 2.dp else 14.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 28.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = shelf.title,
+                                            color = TvCinema.Text,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${shelf.items.size}",
+                                            color = TvCinema.Muted,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+
+                                    LazyRow(
+                                        modifier = Modifier.fillMaxWidth().focusGroup(),
+                                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        lazyItemsIndexed(
+                                            shelf.items,
+                                            key = { idx, g -> "${shelf.id}_${g.cleanTitle}|${g.year}|$idx" }
+                                        ) { cardIdx, g ->
+                                            val logMatch = matchLogForGroup(g)
+                                            val progress = if (logMatch != null && logMatch.duration > 0L && logMatch.position > 20_000L) {
+                                                (logMatch.position.toFloat() / logMatch.duration.toFloat()).coerceIn(0.04f, 1f)
+                                            } else 0f
+                                            val isAnchor = shelfIdx == 0 && cardIdx == 0
+                                            TvCinemaPosterCard(
+                                                g = g,
+                                                isLowRam = isLowRam,
+                                                progressFraction = progress,
+                                                isBookmarked = isGroupBookmarked(g),
+                                                resumeBadge = logMatch?.takeIf { it.position > 20_000L }?.let { formatResumeMmSs(it.position) },
+                                                modifier = (if (isAnchor) Modifier.focusRequester(firstPosterFocus) else Modifier)
+                                                    .onFocusChanged { st ->
+                                                        if (st.hasFocus) pendingFocusGroup = g
+                                                    },
+                                                onClick = { selected = g }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "catalog_footer") {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 28.dp, vertical = 16.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .height(42.dp)
+                                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(TvCinema.Surface)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { viewCatalogGrid = true }
+                                        .padding(horizontal = 18.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "⊞ Открыть весь каталог (${s.items.size}) по жанрам",
+                                        color = TvCinema.Text,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-
-    if (isTv) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0A))) {
-            content()
         }
     } else {
+        // Телефонный интерфейс полностью сохранён
+        val content: @Composable () -> Unit = {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when {
+                        s.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                        s.items.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(s.error ?: "Нет данных", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(12.dp))
+                                Button(onClick = { vm.refresh() }) { Text("Загрузить") }
+                            }
+                        }
+                        else -> LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 140.dp),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                            contentPadding = PaddingValues(top = 44.dp, bottom = 96.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            gridItemsIndexed(
+                                s.items,
+                                key = { idx, g -> "phone_${g.cleanTitle}|${g.year}|$idx" }
+                            ) { _, g ->
+                                TvCinemaPosterCard(
+                                    g = g,
+                                    isLowRam = isLowRam,
+                                    fillWidth = true,
+                                    onClick = { selected = g }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0)) { pad ->
             PullToRefreshBox(
                 isRefreshing = s.refreshing,
@@ -491,21 +689,21 @@ fun HomeScreen(
     if (noNet) {
         AlertDialog(
             onDismissRequest = { },
-            containerColor = if (isTv) TvCardSurface else MaterialTheme.colorScheme.surface,
+            containerColor = if (isTv) TvCinema.Surface else MaterialTheme.colorScheme.surface,
             titleContentColor = if (isTv) Color.White else MaterialTheme.colorScheme.onSurface,
-            textContentColor = if (isTv) Color(0xFFD6DCE8) else MaterialTheme.colorScheme.onSurfaceVariant,
+            textContentColor = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant,
             title = { Text("Нет интернета") },
             text = { Text("Проверьте подключение и попробуйте снова.") },
             confirmButton = {
                 TextButton(
                     onClick = { netCheckKey++ },
-                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp)
+                    modifier = Modifier.tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, liteMode = isLowRam)
                 ) { Text("Повторить") }
             },
             dismissButton = {
                 TextButton(
                     onClick = { noNet = false },
-                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp)
+                    modifier = Modifier.tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, liteMode = isLowRam)
                 ) { Text("Позже") }
             }
         )
@@ -516,6 +714,7 @@ fun HomeScreen(
         DetailsDialog(
             g = g,
             isTv = isTv,
+            isLowRam = isLowRam,
             savedLog = savedLog,
             bookmarkedMagnets = bookmarkedMagnets,
             onBookmarkChanged = { userDataNonce++ },
@@ -533,17 +732,313 @@ fun HomeScreen(
             onPlay = { item ->
                 PlayActions.playPhone(ctx, scope, item.magnet, item.title, item.poster, item.description)
             },
-            onSearch = { onOpenSearch(g.cleanTitle); selected = null }
+            onPlaySmart = { smartPlayGroup(g) },
+            onSearch = { query -> onOpenSearch(query); selected = null }
         )
     }
 }
 
 @Composable
-private fun GroupCard(
+private fun TvCinemaHeroBanner(
+    g: GroupedTorrent,
+    savedLog: PlayLogEntry?,
+    isBookmarked: Boolean,
+    isLowRam: Boolean,
+    totalCatalogCount: Int,
+    onPlayNow: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenCatalogGrid: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val bestItem = remember(g) { g.items.maxByOrNull { it.seeds } ?: g.items.firstOrNull() }
+    val bestQuality = remember(bestItem) { bestItem?.let { extractQuality(it.title) }.orEmpty() }
+    val typeLabel = remember(g.mediaType) { mediaTypeLabel(g.mediaType) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(288.dp)
+    ) {
+        // Правый мягкий задник с плавным двойным градиентом (ALPAC .sx + .sy)
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.62f)
+                .align(Alignment.CenterEnd)
+        ) {
+            val artUrl = remember(g.poster) { posterUrl(g.poster) }
+            if (isLowRam) {
+                if (artUrl.isNotBlank()) {
+                    val req = remember(artUrl) {
+                        coil.request.ImageRequest.Builder(ctx)
+                            .data(artUrl)
+                            .size(360, 540)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = req,
+                        contentDescription = g.cleanTitle,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            } else {
+                Crossfade(
+                    targetState = artUrl,
+                    animationSpec = tween(220),
+                    label = "heroArt"
+                ) { url ->
+                    if (url.isNotBlank()) {
+                        val req = remember(url) {
+                            coil.request.ImageRequest.Builder(ctx)
+                                .data(url)
+                                .size(480, 720)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = req,
+                            contentDescription = g.cleanTitle,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(TvCinema.AccentSoft, TvCinema.Bg)
+                                    )
+                                )
+                        )
+                    }
+                }
+            }
+            Box(Modifier.fillMaxSize().background(HeroHorizontalMelt))
+            Box(Modifier.fillMaxSize().background(HeroVerticalMelt))
+        }
+
+        // Левая информативная область Hero
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 28.dp, top = 64.dp, end = 28.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.fillMaxWidth(0.64f)) {
+                val kicker = buildString {
+                    when {
+                        savedLog != null && savedLog.position > 20_000L -> append("▶ ПРОДОЛЖИТЬ · ${formatResumeMmSs(savedLog.position)}")
+                        isBookmarked -> append("🔖 В ИЗБРАННОМ")
+                        else -> append("В ФОКУСЕ")
+                    }
+                    if (typeLabel.isNotBlank()) append(" · $typeLabel")
+                }
+                Text(
+                    text = kicker,
+                    color = TvCinema.Gold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.4.sp,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = g.cleanTitle,
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    lineHeight = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+
+                // Мета-пилюли (ALPAC .pill.imdb + чипы)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (g.rating > 0.0) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(TvCinema.Gold)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                "★ %.1f".format(g.rating),
+                                color = TvCinema.GoldInk,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                    if (g.year.isNotBlank()) {
+                        HeroMetaChip(g.year)
+                    }
+                    if (bestQuality.isNotBlank()) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(TvCinema.AccentSoft)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                bestQuality,
+                                color = Color(0xFFD8CCFF),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (g.genre.isNotBlank()) {
+                        Text(
+                            text = g.genre,
+                            color = Color(0xFFD2D7E5),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Text(
+                        text = "▲ ${g.maxSeeds}",
+                        color = TvCinema.Mint,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (g.description.isNotBlank()) {
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        text = g.description,
+                        color = Color(0xFFC3C7D6),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Действия прямо с Hero (мягкие округлые пилюли ALPAC)
+            Row(
+                modifier = Modifier.focusGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val watchLabel = if (savedLog != null && savedLog.position > 20_000L) {
+                    "▶ Продолжить ${formatResumeMmSs(savedLog.position)}"
+                } else {
+                    "▶ Смотреть"
+                }
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.04f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onPlayNow
+                        )
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(watchLabel, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 12.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x28FFFFFF))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenDetails
+                        )
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Подробнее · ${g.count}",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 19.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.05f)
+                        .clip(CircleShape)
+                        .background(if (isBookmarked) TvCinema.Accent else Color(0x24FFFFFF))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onToggleBookmark
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (isBookmarked) "✓" else "🔖", color = Color.White, fontSize = 14.sp)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 12.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x1EFFFFFF))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenCatalogGrid
+                        )
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "⊞ Каталог ($totalCatalogCount)",
+                        color = TvCinema.Muted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroMetaChip(text: String) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0x22FFFFFF))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(text, color = Color(0xFFE6E9F2), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun TvCinemaPosterCard(
     g: GroupedTorrent,
     isLowRam: Boolean = false,
     progressFraction: Float = 0f,
     isBookmarked: Boolean = false,
+    resumeBadge: String? = null,
+    fillWidth: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -553,135 +1048,145 @@ private fun GroupCard(
         if (url.isBlank()) null
         else coil.request.ImageRequest.Builder(ctx2)
             .data(url)
-            .size(if (isLowRam) 180 else 360, if (isLowRam) 270 else 540)
+            .size(if (isLowRam) 180 else 280, if (isLowRam) 270 else 420)
             .crossfade(false)
             .build()
     }
-    Box(
+    val typeTag = remember(g.mediaType) { mediaTypeLabel(g.mediaType) }
+
+    Column(
         modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(2f / 3f)
-            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp)
-            .clip(PosterCardShape)
-            .background(PosterCardBg)
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(120.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
             )
     ) {
-        Box(Modifier.fillMaxSize(), Alignment.Center) {
-            Text("🎬", fontSize = 28.sp)
-        }
-        if (req != null) {
-            AsyncImage(
-                model = req,
-                contentDescription = g.cleanTitle,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-        }
-        if (g.mediaType != "movie" && g.mediaType.isNotBlank()) {
-            val label = when (g.mediaType) {
-                "serial" -> "СЕРИАЛ"
-                "anime" -> "АНИМЕ"
-                "cartoon" -> "МУЛЬТ"
-                "docu" -> "ДОК"
-                else -> ""
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .tvFocusable(
+                    focusedBorderColor = TvCinema.Accent,
+                    cornerRadius = 14.dp,
+                    borderWidth = 3.dp,
+                    liteMode = isLowRam,
+                    scaleOnFocus = 1.05f
+                )
+                .clip(PosterCardShape)
+                .background(PosterCardBg)
+        ) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Text("🎬", fontSize = 26.sp)
             }
-            if (label.isNotBlank()) {
+            if (req != null) {
+                AsyncImage(
+                    model = req,
+                    contentDescription = g.cleanTitle,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            }
+            Box(Modifier.fillMaxSize().background(PosterScrimBrush))
+
+            if (g.rating > 0.0) {
+                val ratingStr = remember(g.rating) { "★ %.1f".format(g.rating) }
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(PosterBadgeShape)
+                        .background(TvCinema.Gold)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(ratingStr, fontSize = 10.sp, color = TvCinema.GoldInk, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
+            if (isBookmarked || g.count > 1) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(PosterBadgeShape)
+                        .background(if (isBookmarked) TvCinema.Accent else Color(0xCC121520))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    val txt = when {
+                        isBookmarked && g.count > 1 -> "🔖${g.count}"
+                        isBookmarked -> "🔖"
+                        else -> "${g.count}"
+                    }
+                    Text(txt, fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (resumeBadge != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 6.dp, bottom = 10.dp)
+                        .clip(PosterBadgeShape)
+                        .background(Color(0xDC0B0D14))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("▶ $resumeBadge", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (typeTag.isNotBlank() && g.mediaType != "movie") {
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(bottom = if (progressFraction > 0f) 9.dp else 6.dp, end = 6.dp)
+                        .padding(end = 6.dp, bottom = if (progressFraction > 0f) 10.dp else 6.dp)
                         .clip(PosterBadgeShape)
-                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.92f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .background(Color(0xCC7C5CFF))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
-                    Text(label, fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(typeTag, fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
-        }
-        if (g.rating > 0.0) {
-            val ratingStr = remember(g.rating) { "★ %.1f".format(g.rating) }
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(PosterBadgeShape)
-                    .background(PosterRatingBg)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(ratingStr, fontSize = 10.sp, color = Color.Black, fontWeight = FontWeight.Bold)
-            }
-        }
-        if (g.count > 1 || isBookmarked) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .clip(PosterBadgeShape)
-                    .background(if (isBookmarked) Color(0xFF00A0D0) else MaterialTheme.colorScheme.primary)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                val badgeTxt = when {
-                    isBookmarked && g.count > 1 -> "🔖 ${g.count}"
-                    isBookmarked -> "🔖"
-                    else -> "${g.count} разд."
-                }
-                Text(
-                    badgeTxt,
-                    fontSize = 10.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(72.dp)
-                .background(PosterScrimBrush)
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(start = 8.dp, end = 8.dp, bottom = if (progressFraction > 0f) 9.dp else 8.dp)
-        ) {
-            if (g.year.isNotBlank()) {
-                Text(
-                    g.year,
-                    fontSize = 10.sp,
-                    color = Color.White.copy(alpha = 0.75f),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Text(
-                g.cleanTitle,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                fontSize = 12.sp,
-                color = Color.White
-            )
-        }
-        if (progressFraction > 0f) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(Color.White.copy(alpha = 0.22f))
-            ) {
+
+            if (progressFraction > 0f) {
                 Box(
                     Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(progressFraction)
-                        .background(TvAccent)
-                )
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progressFraction)
+                            .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                    )
+                }
             }
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = g.cleanTitle,
+            color = TvCinema.Text,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        val subCaption = listOfNotNull(
+            g.year.takeIf { it.isNotBlank() },
+            g.genre.substringBefore(",").trim().takeIf { it.isNotBlank() }
+        ).joinToString(" · ")
+        if (subCaption.isNotBlank()) {
+            Text(
+                text = subCaption,
+                color = TvCinema.Muted,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -691,13 +1196,15 @@ private fun GroupCard(
 private fun DetailsDialog(
     g: GroupedTorrent,
     isTv: Boolean,
-    savedLog: PlayLogEntry?,
-    bookmarkedMagnets: Set<String>,
-    onBookmarkChanged: () -> Unit,
-    onRemoveFromContinue: (() -> Unit)?,
+    isLowRam: Boolean = false,
+    savedLog: PlayLogEntry? = null,
+    bookmarkedMagnets: Set<String> = emptySet(),
+    onBookmarkChanged: () -> Unit = {},
+    onRemoveFromContinue: (() -> Unit)? = null,
     onClose: () -> Unit,
     onPlay: (TorrentItem) -> Unit,
-    onSearch: () -> Unit
+    onPlaySmart: () -> Unit = {},
+    onSearch: (String) -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -706,416 +1213,593 @@ private fun DetailsDialog(
     var loadingFiles by remember { mutableStateOf(false) }
     var castTarget by remember { mutableStateOf<TorrentItem?>(null) }
     var quickCastMagnet by remember { mutableStateOf<String?>(null) }
+    var localBookmarked by remember(bookmarkedMagnets, g) {
+        mutableStateOf(g.items.any { it.magnet in bookmarkedMagnets })
+    }
+    val playBtnFocus = remember { FocusRequester() }
+    val sortedItems = remember(g.items) { g.items.sortedByDescending { it.seeds } }
+    val primaryItem = sortedItems.firstOrNull()
 
-    castTarget?.let { item ->
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { playBtnFocus.requestFocus() }
+    }
+
+    if (pickerFor != null) {
+        val it = pickerFor!!
+        FilePickerDialog(
+            title = g.cleanTitle,
+            files = filesFor,
+            loading = loadingFiles,
+            onDismiss = { pickerFor = null },
+            onDownloadAll = {
+                pickerFor = null
+                DownloadRepository.enqueue(DownloadRequest(it.magnet, g.cleanTitle))
+                ctx.toast("Добавлено в закачки")
+            },
+            onDownloadSelected = { selectedFiles ->
+                pickerFor = null
+                DownloadRepository.enqueue(
+                    DownloadRequest(it.magnet, g.cleanTitle, selectedIndices = selectedFiles.map { f -> f.id })
+                )
+                ctx.toast("Добавлено файлов: ${selectedFiles.size}")
+            },
+            onPlayFile = { f ->
+                pickerFor = null
+                onClose()
+                PlayActions.playPhone(ctx, scope, it.magnet, it.title, it.poster, it.description, preferredFileIndex = f.id)
+            }
+        )
+    }
+
+    castTarget?.let { it ->
         TvCastDialog(
-            magnet = item.magnet,
-            title = item.title,
-            poster = item.poster,
-            description = item.description,
+            magnet = it.magnet,
+            title = it.title,
+            poster = it.poster,
+            description = it.description,
             onDismiss = { castTarget = null }
         )
     }
 
-    pickerFor?.let { item ->
-        FilePickerDialog(
-            title = item.title,
-            files = filesFor,
-            loading = loadingFiles,
-            onDismiss = { pickerFor = null },
-            onConfirm = { picked: List<TorrentFile> ->
-                picked.forEach { f ->
-                    DownloadRepository.enqueue(ctx, DownloadRequest(
-                        hash = MagnetUtil.hashOf(item.magnet),
-                        fileIndex = f.id,
-                        fileName = f.path.substringAfterLast("/"),
-                        title = TitleUtil.cleanTitle(item.title),
-                        magnet = item.magnet,
-                        totalBytes = f.length
-                    ))
-                }
-                ctx.toast("В очередь: ${picked.size}")
-                pickerFor = null
-                onClose()
-            }
-        )
-    }
-
-    if (isTv) {
-        val playPrimaryFocus = remember { FocusRequester() }
-        val primaryItem = remember(g.items, savedLog) {
-            if (savedLog != null && savedLog.magnet.isNotBlank()) {
-                g.items.firstOrNull { it.magnet == savedLog.magnet } ?: g.items.firstOrNull()
-            } else g.items.firstOrNull()
-        }
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(60)
-            runCatching { playPrimaryFocus.requestFocus() }
-        }
-        Dialog(
-            onDismissRequest = onClose,
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .widthIn(max = 940.dp)
-                    .heightIn(max = 560.dp)
-                    .padding(12.dp),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color(0xFF283246)),
-                colors = CardDefaults.cardColors(containerColor = TvPanelBg, contentColor = Color.White)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Левая колонка: постер + метаданные + главная кнопка
-                    Column(
-                        modifier = Modifier
-                            .weight(0.42f)
-                            .fillMaxHeight()
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = !isTv)
+    ) {
+        if (isTv) {
+            // Полноэкранная Cinema-страница фильма как в ALPAC Details.js
+            Box(Modifier.fillMaxSize().background(TvCinema.Bg)) {
+                val backdropUrl = remember(g.poster) { posterUrl(g.poster) }
+                if (backdropUrl.isNotBlank()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.58f)
+                            .height(340.dp)
+                            .align(Alignment.TopEnd)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(104.dp)
-                                        .aspectRatio(2f / 3f)
-                                        .clip(PosterCardShape)
-                                        .background(PosterCardBg),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val url = remember(g.poster) { posterUrl(g.poster) }
-                                    if (url.isNotBlank()) {
-                                        AsyncImage(
-                                            model = url,
-                                            contentDescription = g.cleanTitle,
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    } else {
-                                        Text("🎬", fontSize = 36.sp)
-                                    }
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text(g.cleanTitle, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-                                    Spacer(Modifier.height(4.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        if (g.rating > 0.0) {
-                                            Text("★ %.1f".format(g.rating), fontSize = 13.sp, color = PosterRatingBg, fontWeight = FontWeight.Bold)
-                                        }
-                                        if (g.year.isNotBlank()) {
-                                            Text(g.year, fontSize = 12.sp, color = Color(0xFFB4BCD0))
-                                        }
-                                    }
-                                    if (g.genre.isNotBlank()) {
-                                        Spacer(Modifier.height(4.dp))
-                                        Text(g.genre, fontSize = 11.sp, color = TvAccent)
-                                    }
-                                }
-                            }
-                            if (g.description.isNotBlank()) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(g.description, fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xFFD0D6E4))
-                            }
-                            if (g.director.isNotBlank()) {
-                                Spacer(Modifier.height(8.dp))
-                                Text("🎬 Режиссёр: ${g.director}", fontSize = 11.sp, color = Color(0xFFB4BCD0))
-                            }
-                            if (g.actors.isNotBlank()) {
-                                Text("🎭 В ролях: ${g.actors}", fontSize = 11.sp, color = Color(0xFF9EA6B8), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            }
+                        val req = remember(backdropUrl, isLowRam) {
+                            coil.request.ImageRequest.Builder(ctx)
+                                .data(backdropUrl)
+                                .size(if (isLowRam) 360 else 560, if (isLowRam) 540 else 840)
+                                .crossfade(false)
+                                .build()
                         }
+                        AsyncImage(
+                            model = req,
+                            contentDescription = g.cleanTitle,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                        Box(Modifier.fillMaxSize().background(DetailsHorizontalMelt))
+                        Box(Modifier.fillMaxSize().background(DetailsVerticalMelt))
+                    }
+                }
 
-                        Spacer(Modifier.height(10.dp))
-                        if (primaryItem != null) {
-                            val resumeLabel = if (savedLog != null && savedLog.position > 30_000L) {
-                                val epTxt = if (savedLog.fileIndex > 1) "серия #${savedLog.fileIndex} · " else ""
-                                "▶ Продолжить ($epTxt${formatResumeMmSs(savedLog.position)})"
-                            } else "▶ Смотреть"
-                            Button(
-                                onClick = { onPlay(primaryItem); onClose() },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .focusRequester(playPrimaryFocus)
-                                    .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp)
-                            ) {
-                                Text(resumeLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Spacer(Modifier.height(6.dp))
-                        }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 36.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = "top_nav") {
                         Row(
                             Modifier.fillMaxWidth().focusGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
-                                onClick = onSearch,
-                                modifier = Modifier.weight(1f).height(38.dp).tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) { Text("🔍 Свежие", fontSize = 12.sp, maxLines = 1) }
-                            if (onRemoveFromContinue != null) {
-                                OutlinedButton(
-                                    onClick = onRemoveFromContinue,
-                                    modifier = Modifier.height(38.dp).tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 8.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp)
-                                ) { Text("Скрыть", fontSize = 12.sp, maxLines = 1) }
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x22FFFFFF))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = onClose
+                                    )
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("← Назад", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            OutlinedButton(
-                                onClick = onClose,
-                                modifier = Modifier.weight(1f).height(38.dp).tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) { Text("Закрыть", fontSize = 12.sp, maxLines = 1) }
+
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0x18FFFFFF))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { onSearch(g.cleanTitle) }
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("🔍 Искать похожие раздачи", color = TvCinema.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
 
-                    // Правая колонка: раздачи для ТВ (без ⬇ и 📺)
-                    Column(Modifier.weight(0.58f).fillMaxHeight()) {
-                        Text(
-                            "Раздачи (${g.count})",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                        LazyColumn(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            lazyItems(g.items, key = { it.magnet + it.title }) { item ->
-                                val isBk = item.magnet in bookmarkedMagnets
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(TvCardSurface)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(buildSpec(item), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TvAccent)
-                                        Text(
-                                            item.title,
-                                            fontSize = 11.sp,
-                                            color = Color(0xFFD0D6E4),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                    item(key = "hero_info") {
+                        Column(Modifier.fillMaxWidth(0.68f).padding(top = 6.dp)) {
+                            val typeTag = mediaTypeLabel(g.mediaType).ifBlank { "РЕЛИЗ" }
+                            val kicker = if (g.year.isNotBlank()) "$typeTag · ${g.year}" else typeTag
+                            Text(
+                                text = kicker,
+                                color = TvCinema.Gold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.5.sp
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = g.cleanTitle,
+                                color = Color.White,
+                                fontSize = 28.sp,
+                                lineHeight = 32.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+                            // Плитки метрик ALPAC .tiles
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (g.rating > 0.0) {
+                                    DetailMetricTile(label = "TMDB", value = "%.1f".format(g.rating), labelColor = TvCinema.Gold)
+                                }
+                                if (g.year.isNotBlank()) {
+                                    DetailMetricTile(label = "ГОД", value = g.year, labelColor = TvCinema.Muted)
+                                }
+                                DetailMetricTile(label = "РАЗДАЧ", value = "${sortedItems.size}", labelColor = Color(0xFFB3A4FF))
+                                DetailMetricTile(label = "СИДЫ", value = "▲ ${g.maxSeeds}", labelColor = TvCinema.Mint)
+                            }
+
+                            if (savedLog != null && (savedLog.position > 10_000L || savedLog.fileIndex > 1)) {
+                                Spacer(Modifier.height(12.dp))
+                                val frac = if (savedLog.duration > 0L) {
+                                    (savedLog.position.toFloat() / savedLog.duration.toFloat()).coerceIn(0.03f, 1f)
+                                } else 0.1f
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    val epNote = buildString {
+                                        if (savedLog.fileIndex > 1) append("Файл #${savedLog.fileIndex} · ")
+                                        if (savedLog.position > 10_000L) append(formatResumeMmSs(savedLog.position))
+                                        if (savedLog.duration > 0L) append(" / ${formatResumeMmSs(savedLog.duration)}")
+                                    }
+                                    Text("Прогресс: $epNote", color = Color(0xFFDCE1EE), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Box(
+                                        Modifier
+                                            .width(180.dp)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0x2CFFFFFF))
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxHeight()
+                                                .fillMaxWidth(frac)
+                                                .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
                                         )
                                     }
-                                    Button(
-                                        onClick = { onPlay(item); onClose() },
-                                        modifier = Modifier.height(38.dp).tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 8.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp)
-                                    ) { Text("▶", fontSize = 14.sp) }
-                                    OutlinedButton(
-                                        onClick = {
-                                            scope.launch {
-                                                if (isBk) {
-                                                    BookmarkStore.removeByMagnet(ctx, item.magnet)
-                                                    ctx.toast("Удалено из закладок")
-                                                } else {
-                                                    BookmarkStore.addRaw(ctx, item.title, item.magnet)
-                                                    ctx.toast("В закладки: ${TitleUtil.cleanTitle(item.title)}")
-                                                }
-                                                onBookmarkChanged()
-                                            }
-                                        },
-                                        modifier = Modifier.height(38.dp).tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 8.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = if (isBk) TvAccent else Color.White
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 10.dp)
-                                    ) { Text(if (isBk) "★" else "🔖", fontSize = 14.sp) }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
 
-    Dialog(onDismissRequest = onClose) {
-        Card(Modifier.fillMaxWidth().padding(8.dp)) {
-            LazyColumn(Modifier.fillMaxWidth()) {
-                item(key = "hdr") {
-                    Box(Modifier.fillMaxWidth().height(210.dp)) {
-                        val url = remember(g.poster) { posterUrl(g.poster) }
-                        if (url.isNotBlank()) {
-                            val req = remember(url) {
-                                coil.request.ImageRequest.Builder(ctx)
-                                    .data(url)
-                                    .size(280, 420)
-                                    .crossfade(false)
-                                    .build()
+                            // Кликабельные чипы жанров + режиссёр/актёры
+                            val genres = remember(g.genre) {
+                                g.genre.split(",", "·").map { it.trim() }.filter { it.isNotBlank() }.take(5)
                             }
-                            AsyncImage(
-                                model = req,
-                                contentDescription = g.cleanTitle,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(Modifier.fillMaxSize(), Alignment.Center) { Text("🎬", fontSize = 64.sp) }
-                        }
-                    }
-                    Column(Modifier.padding(12.dp)) {
-                        Text(g.cleanTitle, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (g.rating > 0.0)
-                                Text("★ %.1f".format(g.rating), fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                            if (g.year.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(g.year, fontSize = 12.sp) }
-                            if (g.genre.isNotBlank()) { Spacer(Modifier.width(8.dp)); Text(g.genre, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        }
-                        if (g.description.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(g.description, fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (g.director.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text("Режиссёр: ${g.director}", fontSize = 11.sp)
-                        }
-                        if (g.actors.isNotBlank())
-                            Text("В ролях: ${g.actors}", fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (genres.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.focusGroup(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    genres.forEach { genreName ->
+                                        Box(
+                                            modifier = Modifier
+                                                .height(30.dp)
+                                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 15.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                                .clip(RoundedCornerShape(15.dp))
+                                                .background(Color(0x1CFFFFFF))
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null
+                                                ) { onSearch(genreName) }
+                                                .padding(horizontal = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(genreName, color = Color(0xFFE5E8F4), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
 
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Раздачи (${g.count})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            TextButton(
-                                onClick = onSearch,
-                                modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp)
-                            ) { Text("🔍 Найти свежие") }
-                        }
-                    }
-                }
-
-                lazyItems(g.items, key = { it.magnet + it.title }) { item ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(buildSpec(item), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            if (g.director.isNotBlank() || g.actors.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                val peopleLine = buildString {
+                                    if (g.director.isNotBlank()) append("Режиссёр: ${g.director}")
+                                    if (g.director.isNotBlank() && g.actors.isNotBlank()) append("   ·   ")
+                                    if (g.actors.isNotBlank()) append("В ролях: ${g.actors}")
+                                }
                                 Text(
-                                    item.title,
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = peopleLine,
+                                    color = TvCinema.Muted,
+                                    fontSize = 12.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.width(6.dp))
-                            Button(
-                                onClick = { onPlay(item); onClose() },
-                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp),
-                                contentPadding = PaddingValues(0.dp)
-                            ) { Text("▶", fontSize = 14.sp) }
-                            Spacer(Modifier.width(4.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color.Transparent,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .width(44.dp)
-                                    .tvFocusable(cornerRadius = 8.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .combinedClickable(
-                                        enabled = quickCastMagnet == null,
-                                        onClick = {
-                                            quickCastMagnet = item.magnet
-                                            ctx.toast("📺 Запуск на ТВ...")
-                                            scope.launch {
-                                                val res = TvCastHelper.tryQuickCastSavedTarget(
-                                                    ctx, item.magnet, item.title, item.poster, item.description
-                                                )
-                                                quickCastMagnet = null
-                                                if (res != null && res.isSuccess) {
-                                                    ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
-                                                    onClose()
-                                                } else {
-                                                    castTarget = item
+
+                            if (g.description.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = g.description,
+                                    color = Color(0xFFD5D9E8),
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Spacer(Modifier.height(16.dp))
+                            // Главные кнопки действий (ALPAC primary gradient + ghost + circle)
+                            Row(
+                                modifier = Modifier.focusGroup(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                val ctaText = if (savedLog != null && savedLog.position > 20_000L) {
+                                    "▶ Продолжить ${formatResumeMmSs(savedLog.position)}"
+                                } else {
+                                    "▶ Смотреть сейчас"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .focusRequester(playBtnFocus)
+                                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.04f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            onClose()
+                                            onPlaySmart()
+                                        }
+                                        .padding(horizontal = 22.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(ctaText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+
+                                if (primaryItem != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (localBookmarked) TvCinema.Accent else Color(0x22FFFFFF))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                scope.launch {
+                                                    if (localBookmarked) {
+                                                        for (it in g.items) {
+                                                            if (it.magnet in bookmarkedMagnets) BookmarkStore.removeByMagnet(ctx, it.magnet)
+                                                        }
+                                                        localBookmarked = false
+                                                        ctx.toast("Убрано из избранного")
+                                                    } else {
+                                                        BookmarkStore.addRaw(ctx, g.cleanTitle, primaryItem.magnet)
+                                                        localBookmarked = true
+                                                        ctx.toast("В избранном: ${g.cleanTitle}")
+                                                    }
+                                                    onBookmarkChanged()
                                                 }
                                             }
-                                        },
-                                        onLongClick = { castTarget = item }
-                                    )
-                            ) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (quickCastMagnet == item.magnet) "⏳" else "📺", fontSize = 14.sp)
+                                            .padding(horizontal = 16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            if (localBookmarked) "✓ В избранном" else "🔖 В избранное",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0x1CFFFFFF))
+                                            .combinedClickable(
+                                                enabled = quickCastMagnet == null,
+                                                onClick = {
+                                                    quickCastMagnet = primaryItem.magnet
+                                                    ctx.toast("📺 Запуск на ТВ…")
+                                                    scope.launch {
+                                                        val res = TvCastHelper.tryQuickCastSavedTarget(
+                                                            ctx, primaryItem.magnet, primaryItem.title, primaryItem.poster, primaryItem.description
+                                                        )
+                                                        quickCastMagnet = null
+                                                        if (res != null && res.isSuccess) {
+                                                            ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
+                                                            onClose()
+                                                        } else {
+                                                            castTarget = primaryItem
+                                                        }
+                                                    }
+                                                },
+                                                onLongClick = { castTarget = primaryItem }
+                                            )
+                                            .padding(horizontal = 16.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            if (quickCastMagnet != null) "⏳ Запуск…" else "📺 На ТВ",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                if (onRemoveFromContinue != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 14.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0x33E53935))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = onRemoveFromContinue
+                                            )
+                                            .padding(horizontal = 14.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("🗑 Убрать", color = Color(0xFFFFB4B4), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
-                            Spacer(Modifier.width(4.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        BookmarkStore.addRaw(ctx, item.title, item.magnet)
-                                        ctx.toast("В метки: ${item.title}")
-                                    }
-                                },
-                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp),
-                                contentPadding = PaddingValues(0.dp)
-                            ) { Text("🔖", fontSize = 14.sp) }
-                            Spacer(Modifier.width(4.dp))
-                            Button(
-                                onClick = {
-                                    pickerFor = item
-                                    loadingFiles = true
-                                    filesFor = emptyList()
-                                    scope.launch {
-                                        try {
-                                            val h = TorrentRepository.add(item.magnet) ?: MagnetUtil.hashOf(item.magnet)
-                                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                                                try { TorrentRepository.preload(h, 5, 4) } catch (_: Exception) {}
-                                            }
-                                            var got: List<TorrentFile> = emptyList()
-                                            val deadline = System.currentTimeMillis() + 20000L
-                                            while (System.currentTimeMillis() < deadline && got.isEmpty()) {
-                                                got = TorrentRepository.getFiles(h)
-                                                if (got.isEmpty()) kotlinx.coroutines.delay(1000)
-                                            }
-                                            filesFor = got
-                                            if (got.isEmpty()) {
-                                                ctx.toast("TorrServer не отдал файлы (нет пиров?)", android.widget.Toast.LENGTH_LONG)
-                                            }
-                                        } catch (e: Exception) {
-                                            android.util.Log.e("JecWeb", "HomeScreen pickFiles fail: ${e.message}")
-                                            ctx.toast("Ошибка: ${e.message?.take(60) ?: "unknown"}", android.widget.Toast.LENGTH_LONG)
-                                        } finally {
-                                            loadingFiles = false
+                        }
+                    }
+
+                    item(key = "releases_hdr") {
+                        Text(
+                            text = "Доступные раздачи (${sortedItems.size})",
+                            color = TvCinema.Text,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+
+                    lazyItemsIndexed(sortedItems, key = { idx, it -> "${it.magnet.hashCode()}_$idx" }) { _, item ->
+                        val q = remember(item.title) { extractQuality(item.title) }
+                        val v = remember(item.title) { extractVoice(item.title) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(TvCinema.Surface)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { onPlay(item); onClose() }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (q.isNotBlank()) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(TvCinema.AccentSoft)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(q, color = Color(0xFFD8CCFF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
-                                },
-                                modifier = Modifier.height(36.dp).width(44.dp).tvFocusable(cornerRadius = 8.dp),
-                                contentPadding = PaddingValues(0.dp)
-                            ) { Text("⬇", fontSize = 14.sp) }
+                                    if (v.isNotBlank()) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(Color(0x1EFFFFFF))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(v, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    if (item.size.isNotBlank()) {
+                                        Text(item.size, color = TvCinema.Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                    Text("▲ ${item.seeds}", color = TvCinema.Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = item.title,
+                                    color = TvCinema.Muted,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x20FFFFFF))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        pickerFor = item
+                                        loadingFiles = true
+                                        filesFor = emptyList()
+                                        scope.launch {
+                                            try {
+                                                val h = TorrentRepository.add(item.magnet) ?: MagnetUtil.hashOf(item.magnet)
+                                                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                                    try { TorrentRepository.preload(h, 5, 4) } catch (_: Exception) {}
+                                                }
+                                                var got: List<TorrentFile> = emptyList()
+                                                val deadline = System.currentTimeMillis() + 20000L
+                                                while (System.currentTimeMillis() < deadline && got.isEmpty()) {
+                                                    got = TorrentRepository.getFiles(h)
+                                                    if (got.isEmpty()) delay(1000)
+                                                }
+                                                filesFor = got
+                                                if (got.isEmpty()) ctx.toast("TorrServer не отдал файлы (нет пиров?)")
+                                            } catch (e: Exception) {
+                                                ctx.toast("Ошибка: ${e.message?.take(60) ?: "unknown"}")
+                                            } finally {
+                                                loadingFiles = false
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("📂 Серии / Файлы", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Телефонный диалог сохранён компактным
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().padding(8.dp)
+            ) {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 580.dp)) {
+                    item(key = "header") {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(g.cleanTitle, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            val sub = listOfNotNull(
+                                g.year.takeIf { it.isNotBlank() },
+                                if (g.rating > 0) "★ %.1f".format(g.rating) else null,
+                                g.genre.takeIf { it.isNotBlank() }
+                            ).joinToString(" · ")
+                            if (sub.isNotBlank()) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (g.description.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(g.description, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { onSearch(g.cleanTitle) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("🔍 Искать другие раздачи")
+                            }
                         }
                         HorizontalDivider()
                     }
-                }
-
-                item(key = "close") {
-                    OutlinedButton(
-                        onClick = onClose,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                            .tvFocusable(cornerRadius = 8.dp)
-                    ) {
-                        Text("Закрыть")
+                    lazyItemsIndexed(sortedItems, key = { idx, it -> "p_${it.magnet.hashCode()}_$idx" }) { _, item ->
+                        Row(Modifier.fillMaxWidth().padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(buildSpec(item), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text(item.title, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Button(onClick = { onPlay(item); onClose() }, modifier = Modifier.height(36.dp).width(44.dp), contentPadding = PaddingValues(0.dp)) {
+                                Text("▶", fontSize = 14.sp)
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            OutlinedButton(onClick = {
+                                quickCastMagnet = item.magnet
+                                scope.launch {
+                                    val res = TvCastHelper.tryQuickCastSavedTarget(ctx, item.magnet, item.title, item.poster, item.description)
+                                    quickCastMagnet = null
+                                    if (res != null && res.isSuccess) { ctx.toast(res.getOrElse { "▶ На ТВ" }); onClose() }
+                                    else castTarget = item
+                                }
+                            }, modifier = Modifier.height(36.dp).width(44.dp), contentPadding = PaddingValues(0.dp)) {
+                                Text("📺", fontSize = 14.sp)
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            OutlinedButton(onClick = {
+                                scope.launch { BookmarkStore.addRaw(ctx, item.title, item.magnet); ctx.toast("В закладки: ${item.title}") }
+                            }, modifier = Modifier.height(36.dp).width(44.dp), contentPadding = PaddingValues(0.dp)) {
+                                Text("🔖", fontSize = 14.sp)
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Button(onClick = {
+                                pickerFor = item; loadingFiles = true; filesFor = emptyList()
+                                scope.launch {
+                                    try {
+                                        val h = TorrentRepository.add(item.magnet) ?: MagnetUtil.hashOf(item.magnet)
+                                        var got = emptyList<TorrentFile>()
+                                        val dl = System.currentTimeMillis() + 20000L
+                                        while (System.currentTimeMillis() < dl && got.isEmpty()) {
+                                            got = TorrentRepository.getFiles(h)
+                                            if (got.isEmpty()) delay(1000)
+                                        }
+                                        filesFor = got
+                                    } finally { loadingFiles = false }
+                                }
+                            }, modifier = Modifier.height(36.dp).width(44.dp), contentPadding = PaddingValues(0.dp)) {
+                                Text("⬇", fontSize = 14.sp)
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                    item(key = "close") {
+                        OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth().padding(12.dp)) { Text("Закрыть") }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DetailMetricTile(label: String, value: String, labelColor: Color) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x18FFFFFF))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Text(label, color = labelColor, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+        Text(value, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
 
@@ -1126,7 +1810,7 @@ private fun buildSpec(item: TorrentItem): String {
     val v = extractVoice(item.title)
     if (v.isNotBlank()) parts.add(v)
     if (item.size.isNotBlank()) parts.add(item.size)
-    parts.add("🔼 ${item.seeds}")
+    parts.add("▲ ${item.seeds}")
     return parts.joinToString(" · ")
 }
 

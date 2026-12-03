@@ -1194,17 +1194,17 @@ private fun PlayerScreenImpl(
                         .align(Alignment.BottomEnd)
                         .padding(
                             end = 18.dp + overscanPad,
-                            bottom = (if (controlsVisible) 128.dp else 24.dp) + overscanPad
+                            bottom = (if (controlsVisible) 144.dp else 24.dp) + overscanPad
                         )
                         .widthIn(max = 370.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.5.dp, Color(0xFF00D4FF)),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xE8131823), contentColor = Color.White)
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.5.dp, Color(0xFF7C5CFF)),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xE410131C), contentColor = Color.White)
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         Text(
                             "Следующая серия через ${remSec}с",
-                            color = Color(0xFF00D4FF),
+                            color = Color(0xFFF6C453),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )

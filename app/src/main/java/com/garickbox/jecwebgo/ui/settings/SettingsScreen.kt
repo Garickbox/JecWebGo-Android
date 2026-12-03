@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -42,10 +43,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import kotlinx.coroutines.delay
 
-private val TvBg = Color(0xFF0A0D14)
-private val TvCardBg = Color(0xFF151923)
-private val TvAccent = Color(0xFF00A0D0)
-private val TvRowShape = RoundedCornerShape(10.dp)
+private val TvBg = Color(0xFF07080D)
+private val TvCardBg = Color(0xFF121520)
+private val TvAccent = Color(0xFF7C5CFF)
+private val TvRowShape = RoundedCornerShape(14.dp)
 
 @Composable
 fun SettingsScreen(
@@ -739,7 +740,7 @@ private fun TvSettingsContent(
 @Composable
 private fun TvDiagChip(label: String, state: Boolean?) {
     val color = when (state) {
-        true -> Color(0xFF4CAF50)
+        true -> Color(0xFF7CFFB0)
         false -> Color(0xFFE53935)
         null -> Color(0xFF788090)
     }

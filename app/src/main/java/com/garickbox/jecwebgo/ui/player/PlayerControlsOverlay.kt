@@ -6,23 +6,38 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.admin.TouchBlockerService
 import com.garickbox.jecwebgo.domain.TorrentFile
+import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlinx.coroutines.delay
 import org.videolan.libvlc.MediaPlayer
@@ -38,6 +54,17 @@ import org.videolan.libvlc.util.VLCVideoLayout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val TopOsdScrim = Brush.verticalGradient(
+    0.0f to Color(0xDC07080D),
+    0.55f to Color(0x7007080D),
+    1.0f to Color.Transparent
+)
+private val BottomOsdScrim = Brush.verticalGradient(
+    0.0f to Color.Transparent,
+    0.4f to Color(0x6607080D),
+    1.0f to Color(0xDC07080D)
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -72,6 +99,7 @@ internal fun BoxScope.PlayerControlsOverlay(
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var seekFocused by remember { mutableStateOf(false) }
     val playFocusRequester = remember { FocusRequester() }
     var clockNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -86,188 +114,441 @@ internal fun BoxScope.PlayerControlsOverlay(
         }
     }
 
-    Row(
-        Modifier.fillMaxWidth().align(Alignment.TopCenter)
-            .background(Color.Black.copy(alpha = 0.65f))
+    // Мягкий верхний scrim + минималистичная шапка
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .align(Alignment.TopCenter)
+            .background(TopOsdScrim)
             .padding(top = overscanPad, start = overscanPad, end = overscanPad)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-            .focusGroup(),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f)
-        ) {
-            Icon(Icons.Filled.ArrowBack, contentDescription = "Назад", tint = Color.White)
-        }
-        Text(
-            currentTitle, color = Color.White, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 4.dp)
-        )
-        if (isTv) {
-            val nowStr = clockFmt.format(Date(clockNowMs))
-            val endsLabel = if (duration > position && duration > 0L) {
-                val remMs = ((duration - position).coerceAtLeast(0L) / playbackRate.coerceAtLeast(0.5f)).toLong()
-                " · до ${clockFmt.format(Date(clockNowMs + remMs))}"
-            } else ""
-            Text(
-                "$nowStr$endsLabel",
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
-                .combinedClickable(
-                    onClick = {
-                        val nextRate = when (playbackRate) {
-                            1.0f -> 1.25f
-                            1.25f -> 1.5f
-                            1.5f -> 2.0f
-                            2.0f -> 0.75f
-                            else -> 1.0f
-                        }
-                        onPlaybackRateChange(nextRate)
-                        mediaPlayer.rate = nextRate
-                        android.util.Log.d("JecWeb", "VLC rate set=${nextRate}x get=${mediaPlayer.rate}")
-                    },
-                    onLongClick = { onOpenSpeedMenu() }
-                )
-                .padding(horizontal = 8.dp, vertical = 12.dp)
-        ) {
-            Text("${playbackRate}x", color = Color.White, fontSize = 13.sp)
-        }
-        TextButton(
-            onClick = onOpenSleepMenu,
-            modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f),
-            contentPadding = PaddingValues(horizontal = 6.dp)
-        ) {
-            val txt = if (sleepTimerEndMs > 0L) {
-                val m = (sleepTimerRemaining / 60000).toInt()
-                val s = ((sleepTimerRemaining / 1000) % 60).toInt()
-                "🌙 %d:%02d".format(m, s)
-            } else "🌙"
-            Text(txt, color = Color.White, fontSize = 13.sp)
-        }
-        val aspectLabelsTop = listOf("Auto", "16:9", "4:3", "1:1", "21:9")
-        Box(
-            modifier = Modifier
-                .tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
-                .combinedClickable(
-                    onClick = {
-                        val nextIdx = (aspectIndex + 1) % aspectLabelsTop.size
-                        onAspectIndexChange(nextIdx)
-                        val newAspect = if (nextIdx == 0) null else aspectLabelsTop[nextIdx]
-                        applyVlcAspectRatio(mediaPlayer, vlcView, newAspect)
-                    },
-                    onLongClick = { onOpenAspectMenu() }
-                )
-                .padding(horizontal = 8.dp, vertical = 12.dp)
-        ) {
-            Text(aspectLabelsTop[aspectIndex], color = Color.White, fontSize = 12.sp)
-        }
-    }
-
-    IconButton(
-        onClick = { if (isPlaying) mediaPlayer.pause() else mediaPlayer.play() },
-        modifier = Modifier
-            .align(Alignment.Center)
-            .size(72.dp)
-            .focusRequester(playFocusRequester)
-            .tvFocusable(cornerRadius = 36.dp, borderWidth = 3.dp, scaleOnFocus = 1.06f)
-            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-    ) {
-        Icon(
-            if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-            contentDescription = null, tint = Color.White,
-            modifier = Modifier.size(48.dp)
-        )
-    }
-
-    Column(
-        Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-            .background(Color.Black.copy(alpha = 0.68f))
-            .padding(bottom = overscanPad, start = overscanPad, end = overscanPad)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-    ) {
-        val displayPosMs = if (isScrubbing && duration > 0) (scrubFraction * duration).toLong() else position
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(formatTime(displayPosMs), color = Color.White, fontSize = 11.sp)
-            Slider(
-                value = if (isScrubbing) scrubFraction else if (duration > 0) position.toFloat() / duration.toFloat() else 0f,
-                onValueChange = { v ->
-                    isScrubbing = true
-                    scrubFraction = v
-                },
-                onValueChangeFinished = {
-                    if (duration > 0) mediaPlayer.time = (scrubFraction * duration).toLong()
-                    isScrubbing = false
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-                    .focusProperties { canFocus = !isTv },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                )
-            )
-            Text(formatTime(duration), color = Color.White, fontSize = 11.sp)
-        }
-        val curIdxInList = seriesList.indexOfFirst { it.id == currentIdx }
-        val showPrev = seriesList.size > 1 && curIdxInList > 0
-        val showNext = seriesList.size > 1 && curIdxInList >= 0 && curIdxInList < seriesList.size - 1
-        val showIntroSkip = isTv && seriesList.size > 1 && position < 360_000L && duration > 120_000L
         Row(
-            Modifier.fillMaxWidth().padding(top = 2.dp).focusGroup(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.fillMaxWidth().focusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (showPrev) {
-                IconButton(onClick = onPrevSeries, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Предыдущая", tint = Color.White)
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 19.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+                    .clip(CircleShape)
+                    .background(Color(0xB8121520))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onBack
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Назад", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = currentTitle,
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isTv) {
+                    val nowStr = clockFmt.format(Date(clockNowMs))
+                    val endsLabel = if (duration > position && duration > 0L) {
+                        val remMs = ((duration - position).coerceAtLeast(0L) / playbackRate.coerceAtLeast(0.5f)).toLong()
+                        " · закончится в ${clockFmt.format(Date(clockNowMs + remMs))}"
+                    } else ""
+                    Text(
+                        text = "$nowStr$endsLabel",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
-            IconButton(onClick = { mediaPlayer.time = (mediaPlayer.time - 10000).coerceAtLeast(0) }, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
-                Icon(Icons.Filled.Replay10, contentDescription = "-10с", tint = Color.White)
+
+            // Быстрые пилюли справа: Скорость, Таймер сна, Соотношение сторон
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(Color(0xB8121520))
+                    .combinedClickable(
+                        onClick = {
+                            val nextRate = when (playbackRate) {
+                                1.0f -> 1.25f
+                                1.25f -> 1.5f
+                                1.5f -> 2.0f
+                                2.0f -> 0.75f
+                                else -> 1.0f
+                            }
+                            onPlaybackRateChange(nextRate)
+                            mediaPlayer.rate = nextRate
+                        },
+                        onLongClick = { onOpenSpeedMenu() }
+                    )
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("${playbackRate}x", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (showIntroSkip) {
-                TextButton(
-                    onClick = {
-                        val target = (mediaPlayer.time + 85_000L).coerceAtMost(duration - 5000L)
-                        mediaPlayer.time = target
-                    },
-                    modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) { Text("+85с Заставка", color = Color(0xFF00D4FF), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(if (sleepTimerEndMs > 0L) TvCinema.AccentSoft else Color(0xB8121520))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOpenSleepMenu
+                    )
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val txt = if (sleepTimerEndMs > 0L) {
+                    val m = (sleepTimerRemaining / 60000).toInt()
+                    val s = ((sleepTimerRemaining / 1000) % 60).toInt()
+                    "🌙 %d:%02d".format(m, s)
+                } else "🌙"
+                Text(txt, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (audioTracksCount > 1) {
-                IconButton(onClick = onOpenAudio, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
-                    Icon(Icons.Filled.Audiotrack, contentDescription = "Аудио", tint = Color.White)
+
+            val aspectLabelsTop = listOf("Auto", "16:9", "4:3", "1:1", "21:9")
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(Color(0xB8121520))
+                    .combinedClickable(
+                        onClick = {
+                            val nextIdx = (aspectIndex + 1) % aspectLabelsTop.size
+                            onAspectIndexChange(nextIdx)
+                            val newAspect = if (nextIdx == 0) null else aspectLabelsTop[nextIdx]
+                            applyVlcAspectRatio(mediaPlayer, vlcView, newAspect)
+                        },
+                        onLongClick = { onOpenAspectMenu() }
+                    )
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(aspectLabelsTop[aspectIndex], color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+
+    // Чистый кадр в центре: лёгкий индикатор только при паузе (или тапе на телефоне)
+    if (!isPlaying) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(Color(0xA60E111B)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = "Пауза", tint = Color.White, modifier = Modifier.size(38.dp))
+        }
+    }
+
+    // Мягкий нижний scrim + парящая стеклянная капсула ALPAC (.panel)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .align(Alignment.BottomCenter)
+            .background(BottomOsdScrim)
+            .padding(
+                bottom = overscanPad + 14.dp,
+                start = overscanPad + if (isTv) 24.dp else 10.dp,
+                end = overscanPad + if (isTv) 24.dp else 10.dp,
+                top = 26.dp
+            )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = TvCinema.PanelGlass,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.11f))
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isTv) 20.dp else 12.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val displayPosMs = if (isScrubbing && duration > 0) (scrubFraction * duration).toLong() else position
+                val progressFrac = when {
+                    isScrubbing -> scrubFraction.coerceIn(0f, 1f)
+                    duration > 0L -> (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                    else -> 0f
                 }
-            }
-            if (subTracksCount > 0) {
-                IconButton(onClick = onOpenSubs, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
-                    Icon(Icons.Filled.Subtitles, contentDescription = "Субтитры", tint = Color.White)
+
+                // Строка таймлайна
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = formatTime(displayPosMs),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    if (isTv) {
+                        val barHeight by animateDpAsState(
+                            targetValue = if (seekFocused) 9.dp else 5.dp,
+                            animationSpec = tween(120),
+                            label = "seekHeight"
+                        )
+                        val knobSize by animateDpAsState(
+                            targetValue = if (seekFocused) 18.dp else 12.dp,
+                            animationSpec = tween(120),
+                            label = "knobSize"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(26.dp)
+                                .onFocusChanged { st -> seekFocused = st.hasFocus }
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown || duration <= 0L) return@onPreviewKeyEvent false
+                                    when (ev.key) {
+                                        Key.DirectionLeft -> {
+                                            mediaPlayer.time = (mediaPlayer.time - 15_000L).coerceAtLeast(0L)
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            mediaPlayer.time = (mediaPlayer.time + 15_000L).coerceAtMost((duration - 1000L).coerceAtLeast(0L))
+                                            true
+                                        }
+                                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                            if (isPlaying) mediaPlayer.pause() else mediaPlayer.play()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .focusable(),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(barHeight)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color.White.copy(alpha = 0.2f))
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(progressFrac)
+                                        .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                if (progressFrac > 0.01f) {
+                                    Spacer(Modifier.weight(progressFrac.coerceIn(0.01f, 0.99f)))
+                                }
+                                Box(
+                                    Modifier
+                                        .size(knobSize)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .then(
+                                            if (seekFocused) Modifier.background(Color.White) else Modifier
+                                        )
+                                )
+                                if (progressFrac < 0.99f) {
+                                    Spacer(Modifier.weight((1f - progressFrac).coerceIn(0.01f, 0.99f)))
+                                }
+                            }
+                        }
+                    } else {
+                        Slider(
+                            value = progressFrac,
+                            onValueChange = { v ->
+                                isScrubbing = true
+                                scrubFraction = v
+                            },
+                            onValueChangeFinished = {
+                                if (duration > 0) mediaPlayer.time = (scrubFraction * duration).toLong()
+                                isScrubbing = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = TvCinema.Accent,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+                            )
+                        )
+                    }
+
+                    val remText = if (duration > displayPosMs && duration > 0L) {
+                        "-${formatTime(duration - displayPosMs)}"
+                    } else formatTime(duration)
+                    Text(
+                        text = remText,
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
-            }
-            IconButton(onClick = onOpenSeries, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
-                Icon(Icons.Filled.VideoLibrary, contentDescription = "Серии", tint = Color.White)
-            }
-            IconButton(onClick = { mediaPlayer.time = mediaPlayer.time + 10000 }, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
-                Icon(Icons.Filled.Forward10, contentDescription = "+10с", tint = Color.White)
-            }
-            if (showNext) {
-                IconButton(onClick = onNextSeries, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Следующая", tint = Color.White)
+
+                // Ряд кнопок управления
+                val curIdxInList = seriesList.indexOfFirst { it.id == currentIdx }
+                val showPrev = seriesList.size > 1 && curIdxInList > 0
+                val showNext = seriesList.size > 1 && curIdxInList >= 0 && curIdxInList < seriesList.size - 1
+                val showIntroSkip = isTv && seriesList.size > 1 && position < 360_000L && duration > 120_000L
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().focusGroup(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Левый блок: навигация + Play/Pause
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (showPrev) {
+                            OsdCircleButton(
+                                icon = Icons.Filled.SkipPrevious,
+                                desc = "Предыдущая серия",
+                                onClick = onPrevSeries
+                            )
+                        }
+                        OsdCircleButton(
+                            icon = Icons.Filled.Replay10,
+                            desc = "-10с",
+                            onClick = { mediaPlayer.time = (mediaPlayer.time - 10_000L).coerceAtLeast(0L) }
+                        )
+                        // Главная кнопка Play/Pause прямо в капсуле!
+                        Box(
+                            modifier = Modifier
+                                .height(42.dp)
+                                .focusRequester(playFocusRequester)
+                                .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 21.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
+                                .clip(RoundedCornerShape(21.dp))
+                                .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { if (isPlaying) mediaPlayer.pause() else mediaPlayer.play() }
+                                .padding(horizontal = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Пауза" else "Играть",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        OsdCircleButton(
+                            icon = Icons.Filled.Forward10,
+                            desc = "+10с",
+                            onClick = { mediaPlayer.time = mediaPlayer.time + 10_000L }
+                        )
+                        if (showNext) {
+                            OsdCircleButton(
+                                icon = Icons.Filled.SkipNext,
+                                desc = "Следующая серия",
+                                onClick = onNextSeries
+                            )
+                        }
+                        if (showIntroSkip) {
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(TvCinema.AccentSoft)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        val target = (mediaPlayer.time + 85_000L).coerceAtMost((duration - 5_000L).coerceAtLeast(0L))
+                                        mediaPlayer.time = target
+                                    }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("+85с Заставка", color = Color(0xFFD8CCFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Правый блок: Дорожки и Серии
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (audioTracksCount > 1) {
+                            OsdPillButton(icon = Icons.Filled.Audiotrack, label = "Звук", onClick = onOpenAudio)
+                        }
+                        if (subTracksCount > 0) {
+                            OsdPillButton(icon = Icons.Filled.Subtitles, label = "Субтитры", onClick = onOpenSubs)
+                        }
+                        OsdPillButton(icon = Icons.Filled.VideoLibrary, label = "Серии", onClick = onOpenSeries)
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OsdCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 19.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+            .clip(CircleShape)
+            .background(Color(0x1CFFFFFF))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = desc, tint = Color.White, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun OsdPillButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .height(36.dp)
+            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0x1CFFFFFF))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(16.dp))
+        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -292,9 +573,7 @@ internal fun PlayerLockedOverlay(
                         TouchBlockerService.stop(context)
                         try {
                             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                            android.util.Log.d("JecWeb", "orientation UNSPECIFIED")
                         } catch (_: Exception) {}
-                        android.util.Log.d("JecWeb", "UI lock OFF")
                     }
                 )
             }
@@ -329,13 +608,14 @@ internal fun BoxScope.SleepTimerBadges(
         Text(
             "🌙 %d:%02d".format(mm, ss),
             color = Color.White,
-            fontSize = 26.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 80.dp)
-                .background(Color.Black.copy(alpha = 0.85f))
-                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .padding(top = 72.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(TvCinema.PanelGlass)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
         )
     }
     if (firstFrameReady && sleepTimerEndMs > 0L && sleepTimerRemaining > 60000L && (controlsVisible || lockIconPulse)) {
@@ -343,13 +623,14 @@ internal fun BoxScope.SleepTimerBadges(
         val ss = ((sleepTimerRemaining / 1000L) % 60L).toInt()
         Text(
             "🌙 %d:%02d".format(mm, ss),
-            color = Color.White.copy(alpha = 0.6f),
-            fontSize = 14.sp,
+            color = Color.White.copy(alpha = 0.72f),
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 120.dp, end = 16.dp)
-                .background(Color.Black.copy(alpha = 0.4f))
+                .padding(top = 92.dp, end = 24.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(TvCinema.PanelGlass)
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
@@ -368,8 +649,7 @@ internal fun RestrictedSettingsDialog(
                 "На Android 13+ нужно разрешить ограниченные настройки:\n\n" +
                     "1. Открыть настройки приложения\n" +
                     "2. Меню ⋮ (справа сверху) → «Разрешить ограниченные настройки»\n" +
-                    "3. Настройки → Специальные возможности → JecWeb Go → включить\n\n" +
-                    "Без этого TouchBlocker не сможет блокировать системные свайпы."
+                    "3. Настройки → Специальные возможности → JecWeb Go → включить"
             )
         },
         confirmButton = {

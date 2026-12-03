@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -18,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.garickbox.jecwebgo.data.network.HttpClient
@@ -108,22 +112,53 @@ object TvSupport {
     }
 }
 
+object TvCinema {
+    val Bg = Color(0xFF07080D)
+    val BgElev = Color(0xFF0E1019)
+    val Surface = Color(0xFF141824)
+    val SurfaceRaised = Color(0xFF1C2133)
+    val PanelGlass = Color(0xDE0E111B)
+    val BorderSubtle = Color(0x18FFFFFF)
+    val Accent = Color(0xFF7C5CFF)
+    val AccentSoft = Color(0x2E7C5CFF)
+    val AccentRose = Color(0xFFFF5CA8)
+    val Gold = Color(0xFFF6C453)
+    val GoldInk = Color(0xFF1A1505)
+    val Mint = Color(0xFF7CFFB0)
+    val Text = Color(0xFFEDEFF5)
+    val Muted = Color(0xFFA3A9BF)
+}
+
 /**
- * Быстрый TV-фокус без дублирования focusable()-цели:
- * читает Snapshot-состояние только внутри drawWithContent (0 рекомпозиций, мгновенная перерисовка рамки).
+ * Быстрый TV-фокус в стиле ALPAC:
+ * - в liteMode / 1ГБ ТВ: 0 рекомпозиций, мгновенная рамка без анимации;
+ * - на обычных ТВ: плавный мягкий scale (130ms) + точная рамка.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun Modifier.tvFocusable(
-    focusedBorderColor: Color = Color(0xFF00D4FF),
-    cornerRadius: Dp = 10.dp,
+    focusedBorderColor: Color = TvCinema.Accent,
+    cornerRadius: Dp = 14.dp,
     borderWidth: Dp = 3.dp,
     liteMode: Boolean = false,
     scaleOnFocus: Float = 1.03f,
     enabled: Boolean = true
 ): Modifier {
     val focused = remember { mutableStateOf(false) }
+    val scaleModifier = if (!liteMode && scaleOnFocus > 1.001f) {
+        val sc by animateFloatAsState(
+            targetValue = if (enabled && focused.value) scaleOnFocus else 1f,
+            animationSpec = tween(durationMillis = 130),
+            label = "tvFocusScale"
+        )
+        Modifier.graphicsLayer {
+            scaleX = sc
+            scaleY = sc
+        }
+    } else {
+        Modifier
+    }
     return this
+        .then(scaleModifier)
         .onFocusChanged { st ->
             val next = enabled && st.hasFocus
             if (focused.value != next) focused.value = next

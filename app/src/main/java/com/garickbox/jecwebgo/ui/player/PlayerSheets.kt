@@ -30,9 +30,9 @@ import kotlinx.coroutines.delay
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
-private val SheetAccent = Color(0xFF00D4FF)
-private val SheetRowBg = Color(0xFF1E2433)
-private val SheetRowSelBg = Color(0xFF1E3A4C)
+private val SheetAccent = Color(0xFF7C5CFF)
+private val SheetRowBg = Color(0xFF141824)
+private val SheetRowSelBg = Color(0xFF28204D)
 private val SheetRowShape = RoundedCornerShape(10.dp)
 
 @Composable
@@ -525,7 +525,7 @@ internal fun SeriesPickerSheet(
                     ) {
                         when {
                             isCurrent -> Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = SheetAccent)
-                            isWatched -> Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF4CAF50))
+                            isWatched -> Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF7CFFB0))
                             else -> Spacer(Modifier.width(24.dp))
                         }
                         Column(Modifier.weight(1f).padding(start = 8.dp)) {
@@ -541,7 +541,7 @@ internal fun SeriesPickerSheet(
                             Text(
                                 "${(f.length / 1024 / 1024)} MB$watchedSuffix",
                                 fontSize = 11.sp,
-                                color = if (isWatched && !isCurrent) Color(0xFF4CAF50) else Color(0xFF9EA6B8)
+                                color = if (isWatched && !isCurrent) Color(0xFF7CFFB0) else Color(0xFF9EA6B8)
                             )
                         }
                     }

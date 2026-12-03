@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -52,13 +54,11 @@ import com.garickbox.jecwebgo.ui.ai.AiSheet
 import com.garickbox.jecwebgo.ui.common.DownloadFromMagnetFlow
 import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
+import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.launch
-
-private val TvSearchAccent = Color(0xFF00D4FF)
-private val TvSearchCardBg = Color(0xFF151923)
 
 @Composable
 fun SearchScreen(
@@ -78,7 +78,6 @@ fun SearchScreen(
             onQueryConsumed()
         }
     }
-
     LaunchedEffect(resetKey) {
         if (resetKey > 0) vm.reset()
     }
@@ -87,9 +86,9 @@ fun SearchScreen(
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var showAi by remember { mutableStateOf(false) }
-
     var historyList by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var historyNonce by remember { mutableIntStateOf(0) }
+
     LaunchedEffect(isTv, s.loading, historyNonce) {
         if (isTv && !s.loading) {
             historyList = runCatching { HistoryStore.list(ctx).take(10) }.getOrDefault(emptyList())
@@ -110,35 +109,34 @@ fun SearchScreen(
         }
     }
 
-    data class SheetReq(
-        val title: String,
-        val emoji: String,
-        val loadMovies: suspend () -> List<TmdbMovie>
-    )
-    var sheetReq by remember { mutableStateOf<SheetReq?>(null) }
     var downloadFor by remember { mutableStateOf<SearchItem?>(null) }
     var castFor by remember { mutableStateOf<SearchItem?>(null) }
-    var quickCastMagnet by remember { mutableStateOf<String?>(null) }
+    var quickCastingMagnet by remember { mutableStateOf<String?>(null) }
+    data class SheetReq(val title: String, val emoji: String, val loadMovies: suspend () -> List<TmdbMovie>)
+    var sheetReq by remember { mutableStateOf<SheetReq?>(null) }
 
     val onPlayPhone: (SearchItem) -> Unit = { item ->
         scope.launch {
             val (p, d) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val hash = com.garickbox.jecwebgo.util.MagnetUtil.hashOf(item.magnet)
-                val fromBase = try { com.garickbox.jecwebgo.domain.TorrentRepository.posterInfoByHash(ctx, hash) } catch (_: Exception) { null }
-                val tmdbMatch = try { com.garickbox.jecwebgo.data.network.TmdbCache.findByTitle(item.title) } catch (_: Exception) { null }
-                val tmdbPoster = tmdbMatch?.let {
-                    if (it.poster_file.isNotBlank())
-                        "https://cdn.jsdelivr.net/gh/Garickbox/JecWebGo-Android@data/posters_tmdb/${it.poster_file}"
-                    else ""
-                } ?: ""
-                val tmdbDesc = tmdbMatch?.overview?.takeIf { it.isNotBlank() } ?: ""
-                val poster = fromBase?.poster?.takeIf { it.isNotBlank() }
-                    ?: tmdbPoster.takeIf { it.isNotBlank() }
-                    ?: ""
-                val desc = fromBase?.description?.takeIf { it.isNotBlank() }
-                    ?: tmdbDesc.takeIf { it.isNotBlank() }
-                    ?: ""
-                android.util.Log.d("JecWeb", "onPlayPhone: hash=${hash.take(8)} base=${fromBase != null} tmdb=${tmdbMatch != null} poster=$poster descLen=${desc.length}")
+                var poster = ""
+                var desc = ""
+                try {
+                    val clean = com.garickbox.jecwebgo.util.TitleUtil.cleanTitle(item.title)
+                    val yr = Regex("""\b(19|20)\d{2}\b""").find(item.title)?.value ?: ""
+                    val data = com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)
+                    val localMatch = data?.find(clean, item.title)
+                    if (localMatch != null) {
+                        poster = com.garickbox.jecwebgo.data.network.TmdbRepository.posterUrl(localMatch)
+                        desc = localMatch.overview
+                    }
+                    if (poster.isBlank() || desc.isBlank()) {
+                        val remote = com.garickbox.jecwebgo.data.network.TmdbRepository.searchMovieInfo(clean, yr)
+                        if (remote != null) {
+                            if (poster.isBlank() && remote.posterUrl.isNotBlank()) poster = remote.posterUrl
+                            if (desc.isBlank() && remote.overview.isNotBlank()) desc = remote.overview
+                        }
+                    }
+                } catch (_: Exception) {}
                 poster to desc
             }
             PlayActions.playPhone(ctx, scope, item.magnet, item.title, p, d)
@@ -148,7 +146,7 @@ fun SearchScreen(
     val onBookmark: (SearchItem) -> Unit = { item ->
         scope.launch {
             BookmarkStore.add(ctx, item)
-            ctx.toast("В закладки: ${item.title}")
+            ctx.toast("В избранное: ${item.title}")
         }
     }
 
@@ -167,12 +165,25 @@ fun SearchScreen(
         )
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(top = 8.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .then(if (isTv) Modifier.background(TvCinema.Bg) else Modifier)
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(
+                    top = if (isTv) 68.dp else 8.dp,
+                    start = if (isTv) 24.dp else 12.dp,
+                    end = if (isTv) 24.dp else 12.dp,
+                    bottom = 12.dp
+                )
+        ) {
             Row(
                 Modifier.fillMaxWidth().focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
                     value = s.query,
@@ -186,60 +197,98 @@ fun SearchScreen(
                                 true
                             } else false
                         },
-                    placeholder = { Text("Поиск фильмов и сериалов…") },
+                    placeholder = {
+                        Text(
+                            "Поиск фильмов, сериалов, озвучек…",
+                            color = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
                     singleLine = true,
+                    colors = if (isTv) OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = TvCinema.SurfaceRaised,
+                        unfocusedContainerColor = TvCinema.Surface,
+                        focusedBorderColor = TvCinema.Accent,
+                        unfocusedBorderColor = TvCinema.BorderSubtle,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = TvCinema.Text,
+                        cursorColor = TvCinema.Accent
+                    ) else OutlinedTextFieldDefaults.colors(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { vm.search(); keyboard?.hide() }),
                     trailingIcon = {
                         IconButton(
                             onClick = { vm.search(); keyboard?.hide() },
-                            modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp)
-                        ) { Icon(Icons.Filled.Search, "search") }
+                            modifier = Modifier.tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                        ) {
+                            Icon(
+                                Icons.Filled.Search,
+                                "search",
+                                tint = if (isTv) TvCinema.Text else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     },
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(16.dp)
                 )
+
                 if (isTv && voiceAvailable) {
-                    Button(
-                        onClick = {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Назовите фильм или сериал")
+                    Box(
+                        modifier = Modifier
+                            .height(52.dp)
+                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(TvCinema.Surface)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Назовите фильм или сериал")
+                                }
+                                runCatching { voiceLauncher.launch(intent) }
+                                    .onFailure { ctx.toast("Голосовой ввод недоступен") }
                             }
-                            runCatching { voiceLauncher.launch(intent) }
-                                .onFailure { ctx.toast("Голосовой ввод недоступен") }
-                        },
-                        modifier = Modifier.height(52.dp).tvFocusable(focusedBorderColor = TvSearchAccent, cornerRadius = 12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("🎤 Голос", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("🎤 Голос", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+
                 if (isTv) {
-                    Button(
-                        onClick = { showAi = true },
-                        modifier = Modifier.height(52.dp).tvFocusable(focusedBorderColor = TvSearchAccent, cornerRadius = 12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp)
+                    Box(
+                        modifier = Modifier
+                            .height(52.dp)
+                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(TvCinema.AccentSoft)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { showAi = true }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("🤖 ИИ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("✨ Подбор", color = Color(0xFFD8CCFF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
             if (isTv && s.items.isEmpty() && historyList.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 LazyRow(
                     modifier = Modifier.fillMaxWidth().focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items(historyList, key = { "hist_${it.query}" }) { h ->
                         Box(
                             modifier = Modifier
-                                .height(30.dp)
-                                .tvFocusable(focusedBorderColor = TvSearchAccent, cornerRadius = 8.dp, borderWidth = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(TvSearchCardBg)
+                                .height(32.dp)
+                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(TvCinema.Surface)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -247,19 +296,19 @@ fun SearchScreen(
                                     vm.onQuery(h.query)
                                     vm.search()
                                 }
-                                .padding(horizontal = 10.dp),
+                                .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("🕒 ${h.query}", color = Color(0xFFD6DCE8), fontSize = 12.sp, maxLines = 1)
+                            Text("🕒 ${h.query}", color = TvCinema.Text, fontSize = 12.sp, maxLines = 1)
                         }
                     }
                     item(key = "hist_clear") {
                         Box(
                             modifier = Modifier
-                                .height(30.dp)
-                                .tvFocusable(focusedBorderColor = TvSearchAccent, cornerRadius = 8.dp, borderWidth = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF23181D))
+                                .height(32.dp)
+                                .tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 16.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0x33E53935))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -269,21 +318,31 @@ fun SearchScreen(
                                         historyNonce++
                                     }
                                 }
-                                .padding(horizontal = 10.dp),
+                                .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("🗑 Очистить", color = Color(0xFFFF8A80), fontSize = 11.sp, maxLines = 1)
+                            Text("🗑 Очистить", color = Color(0xFFFFB4B4), fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    s.loading -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator() }
-                    s.error != null -> Text("Ошибка: ${s.error}", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
-                    s.items.isEmpty() && s.query.isNotBlank() -> Text("Ничего не найдено", Modifier.padding(12.dp))
+                    s.loading -> Box(Modifier.fillMaxWidth().padding(36.dp), Alignment.Center) {
+                        CircularProgressIndicator(color = if (isTv) TvCinema.Accent else MaterialTheme.colorScheme.primary)
+                    }
+                    s.error != null -> Text(
+                        "Ошибка: ${s.error}",
+                        modifier = Modifier.padding(12.dp),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    s.items.isEmpty() && s.query.isNotBlank() -> Text(
+                        "Ничего не найдено",
+                        modifier = Modifier.padding(12.dp),
+                        color = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurface
+                    )
                     s.query.isBlank() && s.items.isEmpty() -> GenreGrid(
                         isLowRam = isLowRam || isTv,
                         onGenreClick = { g ->
@@ -303,41 +362,39 @@ fun SearchScreen(
                         }
                     )
                     else -> LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 72.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = if (isTv) 28.dp else 96.dp)
                     ) {
-                        itemsIndexed(s.items, key = { idx, item -> "${item.magnet}_$idx" }) { _, item ->
+                        itemsIndexed(s.items, key = { idx, item -> "${item.magnet.hashCode()}_$idx" }) { _, it ->
                             SearchCard(
-                                item = item,
+                                item = it,
                                 isTv = isTv,
+                                isLowRam = isLowRam,
                                 onPlayPhone = onPlayPhone,
                                 onDownload = onDownload,
                                 onBookmark = onBookmark,
-                                isCasting = quickCastMagnet == item.magnet,
-                                onCastTv = { targetItem ->
-                                    if (quickCastMagnet == null) {
-                                        quickCastMagnet = targetItem.magnet
-                                        ctx.toast("📺 Запуск на ТВ...")
-                                        scope.launch {
-                                            val res = TvCastHelper.tryQuickCastSavedTarget(
-                                                ctx, targetItem.magnet, targetItem.title
-                                            )
-                                            quickCastMagnet = null
-                                            if (res != null && res.isSuccess) {
-                                                ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
-                                            } else {
-                                                castFor = targetItem
-                                            }
+                                isCasting = quickCastingMagnet == it.magnet,
+                                onCastTv = { item ->
+                                    quickCastingMagnet = item.magnet
+                                    ctx.toast("📺 Запуск на ТВ…")
+                                    scope.launch {
+                                        val res = TvCastHelper.tryQuickCastSavedTarget(ctx, item.magnet, item.title)
+                                        quickCastingMagnet = null
+                                        if (res != null && res.isSuccess) {
+                                            ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
+                                        } else {
+                                            castFor = item
                                         }
                                     }
                                 },
-                                onCastTvLongClick = { castFor = it }
+                                onCastTvLongClick = { item -> castFor = item }
                             )
                         }
                     }
                 }
             }
         }
+
         if (!isTv) {
             FloatingActionButton(
                 onClick = { showAi = true },
@@ -347,10 +404,12 @@ fun SearchScreen(
                     .tvFocusable(cornerRadius = 16.dp)
             ) { Text("🤖", fontSize = 20.sp) }
         }
+
         if (showAi) AiSheet(
             onDismiss = { showAi = false },
             onSearch = { q, _ -> vm.onQuery(q); vm.search(); showAi = false }
         )
+
         sheetReq?.let { req ->
             GenreMoviesSheet(
                 title = req.title,
@@ -373,6 +432,7 @@ fun SearchScreen(
 fun SearchCard(
     item: SearchItem,
     isTv: Boolean = false,
+    isLowRam: Boolean = false,
     onPlayPhone: (SearchItem) -> Unit,
     onDownload: (SearchItem) -> Unit,
     onBookmark: (SearchItem) -> Unit,
@@ -381,49 +441,110 @@ fun SearchCard(
     onCastTvLongClick: (SearchItem) -> Unit = onCastTv
 ) {
     val cardColors = if (isTv) {
-        CardDefaults.cardColors(containerColor = TvSearchCardBg, contentColor = Color.White)
+        CardDefaults.cardColors(containerColor = TvCinema.Surface, contentColor = TvCinema.Text)
     } else {
         CardDefaults.cardColors()
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        border = if (isTv) BorderStroke(1.dp, Color(0xFF263044)) else null,
+        shape = RoundedCornerShape(14.dp),
+        border = if (isTv) BorderStroke(1.dp, TvCinema.BorderSubtle) else null,
         colors = cardColors
     ) {
-        Column(Modifier.padding(12.dp)) {
-            Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2, color = if (isTv) Color.White else Color.Unspecified)
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (item.relased.isNotBlank()) Text("📅 ${item.relased}", fontSize = 12.sp, color = if (isTv) Color(0xFF9EA6B8) else MaterialTheme.colorScheme.onSurfaceVariant)
-                if (item.quality > 0) Text("${item.quality}p", fontSize = 12.sp, color = TvSearchAccent)
-                if (item.videotype.isNotBlank()) Text(item.videotype.uppercase(), fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("📦 ${item.sizeName}", fontSize = 12.sp)
-                Text("🔼 ${item.sid}", fontSize = 12.sp, color = if (isTv) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary)
-                Text("🔽 ${item.pir}", fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(8.dp))
+        if (isTv) {
             Row(
-                modifier = Modifier.focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (isTv) {
-                    Button(
-                        onClick = { onPlayPhone(item) },
-                        modifier = Modifier.weight(2f).height(42.dp).tvFocusable(focusedBorderColor = TvSearchAccent, cornerRadius = 8.dp, scaleOnFocus = 1.03f),
-                        contentPadding = PaddingValues(horizontal = 12.dp)
-                    ) { Text("▶ Смотреть", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-                    OutlinedButton(
-                        onClick = { onBookmark(item) },
-                        modifier = Modifier.weight(1f).height(42.dp).tvFocusable(focusedBorderColor = TvSearchAccent, cornerRadius = 8.dp, scaleOnFocus = 1.03f),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 10.dp)
-                    ) { Text("🔖 В закладки", fontSize = 13.sp, maxLines = 1) }
-                } else {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (item.quality > 0) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(TvCinema.AccentSoft)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("${item.quality}p", color = Color(0xFFD8CCFF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (item.videotype.isNotBlank()) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(Color(0x1EFFFFFF))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(item.videotype.uppercase(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (item.relased.isNotBlank()) {
+                            Text(item.relased, fontSize = 12.sp, color = TvCinema.Muted)
+                        }
+                        Text(item.sizeName, fontSize = 12.sp, color = TvCinema.Muted)
+                        Text("▲ ${item.sid}", fontSize = 12.sp, color = TvCinema.Mint, fontWeight = FontWeight.Bold)
+                    }
+                    Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, color = Color.White)
+                }
+
+                Row(
+                    modifier = Modifier.focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onPlayPhone(item) }
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text("▶ Смотреть", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 20.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                            .clip(CircleShape)
+                            .background(Color(0x20FFFFFF))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onBookmark(item) },
+                        contentAlignment = Alignment.Center
+                    ) { Text("🔖", fontSize = 14.sp) }
+                }
+            }
+        } else {
+            Column(Modifier.padding(12.dp)) {
+                Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (item.relased.isNotBlank()) Text("📅 ${item.relased}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (item.quality > 0) Text("${item.quality}p", fontSize = 12.sp, color = TvCinema.Accent)
+                    if (item.videotype.isNotBlank()) Text(item.videotype.uppercase(), fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("📦 ${item.sizeName}", fontSize = 12.sp)
+                    Text("🔼 ${item.sid}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    Text("🔽 ${item.pir}", fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Button(
                         onClick = { onPlayPhone(item) },
                         modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.03f),
