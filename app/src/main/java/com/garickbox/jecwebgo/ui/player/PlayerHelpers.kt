@@ -6,22 +6,24 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -35,6 +37,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 internal fun PlayerSheet(
     title: String,
     onDismiss: () -> Unit,
+    scrollable: Boolean = true,
     content: @Composable () -> Unit
 ) {
     Dialog(
@@ -55,25 +58,37 @@ internal fun PlayerSheet(
         }
         Box(
             Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.85f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { onDismiss() },
-            contentAlignment = Alignment.BottomCenter
+                .background(Color.Black.copy(alpha = 0.78f))
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+            contentAlignment = Alignment.Center
         ) {
             Card(
-                Modifier.fillMaxWidth().padding(16.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { /* swallow, не закрывать */ },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .heightIn(max = 560.dp)
+                    .pointerInput(Unit) { detectTapGestures { /* consume touch inside dialog without stealing D-pad focus */ } },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0xFF2B3242)),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color(0xFF151923),
+                    contentColor = Color.White
+                )
             ) {
-                Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
-                    Text(title, style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
+                val bodyMod = if (scrollable) {
+                    Modifier.padding(16.dp).verticalScroll(rememberScrollState())
+                } else {
+                    Modifier.padding(16.dp)
+                }
+                Column(bodyMod) {
+                    Text(
+                        title,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(10.dp))
                     content()
                 }
             }

@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -52,6 +54,7 @@ fun SearchScreen(
     resetKey: Int = 0,
     isTv: Boolean = false,
     isLowRam: Boolean = false,
+    contentFocusRequester: FocusRequester? = null,
     vm: SearchViewModel = viewModel()
 ) {
     val s by vm.state.collectAsState()
@@ -140,6 +143,7 @@ fun SearchScreen(
                 onValueChange = vm::onQuery,
                 modifier = Modifier
                     .weight(1f)
+                    .then(if (contentFocusRequester != null) Modifier.focusRequester(contentFocusRequester) else Modifier)
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
                             focusManager.moveFocus(FocusDirection.Down)

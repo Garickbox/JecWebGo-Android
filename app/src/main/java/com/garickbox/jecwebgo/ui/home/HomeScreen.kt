@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -71,13 +73,25 @@ fun HomeScreen(
     tvRefreshNonce: Int = 0,
     isTv: Boolean = false,
     isLowRam: Boolean = false,
+    contentFocusRequester: FocusRequester? = null,
     vm: HomeViewModel = viewModel()
 ) {
     val s by vm.state.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val localContentFocus = remember { FocusRequester() }
+    val firstPosterFocus = contentFocusRequester ?: localContentFocus
+    var didAutoFocusTv by remember { mutableStateOf(false) }
+
     LaunchedEffect(tvRefreshNonce) {
         if (tvRefreshNonce > 0) vm.refresh()
+    }
+    LaunchedEffect(isTv, s.loading, s.items.isNotEmpty()) {
+        if (isTv && !s.loading && s.items.isNotEmpty() && !didAutoFocusTv) {
+            didAutoFocusTv = true
+            kotlinx.coroutines.delay(80)
+            runCatching { firstPosterFocus.requestFocus() }
+        }
     }
     var selected by remember { mutableStateOf<GroupedTorrent?>(null) }
     var noNet by remember { mutableStateOf(false) }
@@ -110,7 +124,9 @@ fun HomeScreen(
                         Spacer(Modifier.height(12.dp))
                         Button(
                             onClick = { vm.refresh() },
-                            modifier = Modifier.tvFocusable(cornerRadius = 10.dp)
+                            modifier = Modifier
+                                .focusRequester(firstPosterFocus)
+                                .tvFocusable(cornerRadius = 10.dp)
                         ) { Text("Загрузить") }
                     }
                 }
@@ -124,8 +140,9 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp),
                     verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
                 ) {
-                    itemsIndexed(s.items, key = { idx, g -> "${g.cleanTitle}|${g.year}|$idx" }) { _, g ->
-                        GroupCard(g, isLowRam = isLowRam || isTv) { selected = g }
+                    itemsIndexed(s.items, key = { idx, g -> "${g.cleanTitle}|${g.year}|$idx" }) { idx, g ->
+                        val cardMod = if (idx == 0) Modifier.focusRequester(firstPosterFocus) else Modifier
+                        GroupCard(g, isLowRam = isLowRam || isTv, modifier = cardMod) { selected = g }
                     }
                 }
             }
@@ -171,7 +188,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun GroupCard(g: GroupedTorrent, isLowRam: Boolean = false, onClick: () -> Unit) {
+private fun GroupCard(
+    g: GroupedTorrent,
+    isLowRam: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val ctx2 = LocalContext.current
     val url = remember(g.poster) { posterUrl(g.poster) }
     val req = remember(url, isLowRam) {
@@ -183,12 +205,12 @@ private fun GroupCard(g: GroupedTorrent, isLowRam: Boolean = false, onClick: () 
             .build()
     }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .aspectRatio(2f / 3f)
+            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp)
             .clip(PosterCardShape)
             .background(PosterCardBg)
-            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -417,8 +439,8 @@ private fun DetailsDialog(
                                 modifier = Modifier
                                     .height(36.dp)
                                     .width(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
                                     .tvFocusable(cornerRadius = 8.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .combinedClickable(
                                         enabled = quickCastMagnet == null,
                                         onClick = {

@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -154,9 +155,9 @@ internal fun BoxScope.PlayerControlsOverlay(
         modifier = Modifier
             .align(Alignment.Center)
             .size(72.dp)
-            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
             .focusRequester(playFocusRequester)
             .tvFocusable(cornerRadius = 36.dp, borderWidth = 3.dp, scaleOnFocus = 1.06f)
+            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
     ) {
         Icon(
             if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -183,7 +184,10 @@ internal fun BoxScope.PlayerControlsOverlay(
                     if (duration > 0) mediaPlayer.time = (scrubFraction * duration).toLong()
                     isScrubbing = false
                 },
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp)
+                    .focusProperties { canFocus = !isTv },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = MaterialTheme.colorScheme.primary,

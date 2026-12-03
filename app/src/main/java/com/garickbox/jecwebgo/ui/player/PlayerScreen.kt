@@ -610,7 +610,8 @@ private fun PlayerScreenImpl(
 
         val isLocal = currentUrl.startsWith("content://") || currentUrl.startsWith("file://")
         val isAvi = currentFileName.endsWith(".avi", ignoreCase = true)
-        android.util.Log.d("JecWeb", "PlayerScreen play local=$isLocal file=$currentFileName hw=$hwMode isAvi=$isAvi url=$currentUrl")
+        val autoRusSubsInit = runCatching { SettingsStore.load(context).auto_russian_subs }.getOrDefault(false)
+        android.util.Log.d("JecWeb", "PlayerScreen play local=$isLocal file=$currentFileName hw=$hwMode isAvi=$isAvi autoSubs=$autoRusSubsInit url=$currentUrl")
 
         val media: Media
         if (isLocal && currentUrl.startsWith("content://")) {
@@ -630,6 +631,10 @@ private fun PlayerScreenImpl(
             media = Media(libVLC, pfd.fileDescriptor).apply {
                 setHWDecoderEnabled(false, false)
                 addOption(":avcodec-hw=disabled")
+                if (!autoRusSubsInit) {
+                    addOption(":sub-track=-1")
+                    addOption(":no-sub-autodetect-file")
+                }
                 if (spuTextScale != 1.0f) addOption(":sub-text-scale=$spuTextScale")
                 addOption(":file-caching=15000")
                 addOption(":start-time=0")
@@ -646,6 +651,10 @@ private fun PlayerScreenImpl(
             media = Media(libVLC, path).apply {
                 setHWDecoderEnabled(false, false)
                 addOption(":avcodec-hw=disabled")
+                if (!autoRusSubsInit) {
+                    addOption(":sub-track=-1")
+                    addOption(":no-sub-autodetect-file")
+                }
                 if (spuTextScale != 1.0f) addOption(":sub-text-scale=$spuTextScale")
                 addOption(":file-caching=15000")
                 addOption(":start-time=0")
@@ -656,6 +665,10 @@ private fun PlayerScreenImpl(
             }
         } else {
             media = Media(libVLC, Uri.parse(currentUrl)).apply {
+                if (!autoRusSubsInit) {
+                    addOption(":sub-track=-1")
+                    addOption(":no-sub-autodetect-file")
+                }
                 if (spuTextScale != 1.0f) addOption(":sub-text-scale=$spuTextScale")
                 if (isAvi) {
                     setHWDecoderEnabled(false, false)
@@ -722,8 +735,9 @@ private fun PlayerScreenImpl(
         }
     }
 
-    LaunchedEffect(controlsVisible, keyActivityNonce) {
-        if (controlsVisible) {
+    val anySheetOpen = audioSheet || subSheet || seriesSheet || speedMenuSheet || aspectMenuSheet || sleepSheet || restrictedSettingsDialog
+    LaunchedEffect(controlsVisible, keyActivityNonce, anySheetOpen) {
+        if (controlsVisible && !anySheetOpen) {
             delay(if (isTv) 5000L else 4000L)
             controlsVisible = false
         }
@@ -815,7 +829,7 @@ private fun PlayerScreenImpl(
 
             val settings = try { SettingsStore.load(context) } catch (_: Exception) { null }
             val autoRusAudio = settings?.auto_russian_audio ?: true
-            val autoRusSubs = settings?.auto_russian_subs ?: true
+            val autoRusSubs = settings?.auto_russian_subs ?: false
 
             if (!userSelectedAudio && audioTracks.isNotEmpty() && autoRusAudio) {
                 val rusAudio = audioTracks.firstOrNull { (_, name) -> isRussianTrack(name) }
@@ -825,15 +839,29 @@ private fun PlayerScreenImpl(
                 }
             }
 
-            if (!userSelectedSubs && subTracks.isNotEmpty() && mediaPlayer.spuTrack == -1 && autoRusSubs) {
-                val rusSubs = subTracks.firstOrNull { (_, name) -> isRussianTrack(name) }
-                if (rusSubs != null) {
-                    mediaPlayer.spuTrack = rusSubs.first
-                    android.util.Log.d("JecWeb", "auto subs: ${rusSubs.second} (id=${rusSubs.first})")
+            if (!userSelectedSubs) {
+                if (!autoRusSubs) {
+                    if (mediaPlayer.spuTrack != -1) {
+                        mediaPlayer.spuTrack = -1
+                        android.util.Log.d("JecWeb", "subs disabled by default (spuTrack=-1)")
+                    }
+                } else if (subTracks.isNotEmpty() && mediaPlayer.spuTrack == -1) {
+                    val rusSubs = subTracks.firstOrNull { (_, name) -> isRussianTrack(name) }
+                    if (rusSubs != null) {
+                        mediaPlayer.spuTrack = rusSubs.first
+                        android.util.Log.d("JecWeb", "auto subs: ${rusSubs.second} (id=${rusSubs.first})")
+                    }
                 }
             }
 
             tracksLoadedOnce = true
+            if (!autoRusSubs && !userSelectedSubs) {
+                delay(1500)
+                if (!userSelectedSubs && mediaPlayer.spuTrack != -1) {
+                    mediaPlayer.spuTrack = -1
+                    android.util.Log.d("JecWeb", "subs late-disabled (spuTrack=-1)")
+                }
+            }
         }
     }
 

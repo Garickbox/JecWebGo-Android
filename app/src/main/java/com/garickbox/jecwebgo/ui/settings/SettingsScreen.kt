@@ -720,9 +720,9 @@ private fun TvToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp)
             .clip(TvRowShape)
             .background(TvCardBg)
-            .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -769,9 +769,9 @@ private fun TvActionRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp, enabled = enabled)
             .clip(TvRowShape)
             .background(TvCardBg)
-            .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp, enabled = enabled)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

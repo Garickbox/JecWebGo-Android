@@ -7,19 +7,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusEventModifierNode
-import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.node.DrawModifierNode
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.invalidateDraw
-import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.garickbox.jecwebgo.data.network.HttpClient
@@ -111,107 +109,43 @@ object TvSupport {
 }
 
 /**
- * Быстрый TV-фокус без дублирования focusable()-цели и без Modifier.composed:
- * рисует рамку поверх элемента при focusState.hasFocus за 0 рекомпозиций.
+ * Быстрый TV-фокус без дублирования focusable()-цели:
+ * читает Snapshot-состояние только внутри drawWithContent (0 рекомпозиций, мгновенная перерисовка рамки).
  */
 @Suppress("UNUSED_PARAMETER")
+@Composable
 fun Modifier.tvFocusable(
-    focusedBorderColor: Color = Color(0xFF00A0D0),
+    focusedBorderColor: Color = Color(0xFF00D4FF),
     cornerRadius: Dp = 10.dp,
     borderWidth: Dp = 3.dp,
     liteMode: Boolean = false,
     scaleOnFocus: Float = 1.03f,
     enabled: Boolean = true
-): Modifier = this then TvFocusBorderElement(
-    borderColor = focusedBorderColor,
-    cornerRadius = cornerRadius,
-    borderWidth = borderWidth,
-    enabled = enabled
-)
-
-private class TvFocusBorderElement(
-    private val borderColor: Color,
-    private val cornerRadius: Dp,
-    private val borderWidth: Dp,
-    private val enabled: Boolean
-) : ModifierNodeElement<TvFocusBorderNode>() {
-    override fun create(): TvFocusBorderNode =
-        TvFocusBorderNode(borderColor, cornerRadius, borderWidth, enabled)
-
-    override fun update(node: TvFocusBorderNode) {
-        node.updateParams(borderColor, cornerRadius, borderWidth, enabled)
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is TvFocusBorderElement) return false
-        return borderColor == other.borderColor &&
-            cornerRadius == other.cornerRadius &&
-            borderWidth == other.borderWidth &&
-            enabled == other.enabled
-    }
-
-    override fun hashCode(): Int {
-        var r = borderColor.hashCode()
-        r = 31 * r + cornerRadius.hashCode()
-        r = 31 * r + borderWidth.hashCode()
-        r = 31 * r + enabled.hashCode()
-        return r
-    }
-
-    override fun InspectorInfo.inspectableProperties() {
-        name = "tvFocusable"
-    }
-}
-
-private class TvFocusBorderNode(
-    private var borderColor: Color,
-    private var cornerRadius: Dp,
-    private var borderWidth: Dp,
-    private var enabled: Boolean
-) : Modifier.Node(), FocusEventModifierNode, DrawModifierNode {
-    private var hasFocus = false
-
-    fun updateParams(borderColor: Color, cornerRadius: Dp, borderWidth: Dp, enabled: Boolean) {
-        if (this.borderColor != borderColor ||
-            this.cornerRadius != cornerRadius ||
-            this.borderWidth != borderWidth ||
-            this.enabled != enabled
-        ) {
-            this.borderColor = borderColor
-            this.cornerRadius = cornerRadius
-            this.borderWidth = borderWidth
-            this.enabled = enabled
-            invalidateDraw()
+): Modifier {
+    val focused = remember { mutableStateOf(false) }
+    return this
+        .onFocusChanged { st ->
+            val next = enabled && st.hasFocus
+            if (focused.value != next) focused.value = next
         }
-    }
-
-    override fun onFocusEvent(focusState: FocusState) {
-        val next = enabled && focusState.hasFocus
-        if (hasFocus != next) {
-            hasFocus = next
-            invalidateDraw()
+        .drawWithContent {
+            drawContent()
+            if (enabled && focused.value) {
+                val strokePx = borderWidth.toPx()
+                val half = strokePx / 2f
+                val r = (cornerRadius.toPx() - half).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = focusedBorderColor,
+                    topLeft = Offset(half, half),
+                    size = Size(
+                        (size.width - strokePx).coerceAtLeast(0f),
+                        (size.height - strokePx).coerceAtLeast(0f)
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = strokePx)
+                )
+            }
         }
-    }
-
-    override fun ContentDrawScope.draw() {
-        drawContent()
-        if (hasFocus && enabled) {
-            val strokePx = borderWidth.toPx()
-            val half = strokePx / 2f
-            val r = (cornerRadius.toPx() - half).coerceAtLeast(0f)
-            drawRoundRect(
-                color = borderColor,
-                topLeft = Offset(half, half),
-                size = Size(
-                    (size.width - strokePx).coerceAtLeast(0f),
-                    (size.height - strokePx).coerceAtLeast(0f)
-                ),
-                cornerRadius = CornerRadius(r, r),
-                style = Stroke(width = strokePx)
-            )
-        }
-    }
 }
 
 enum class TvTargetKind {

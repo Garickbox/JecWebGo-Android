@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
     val ai_api_key: String = "",
     val hw_mode: String = "auto",
     val auto_russian_audio: Boolean = true,
-    val auto_russian_subs: Boolean = true,
+    val auto_russian_subs: Boolean = false,
     val tv_ui_mode: String = "auto",
     val tv_overscan_pct: Int = 0,
     val tv_lite_mode: Boolean = false,

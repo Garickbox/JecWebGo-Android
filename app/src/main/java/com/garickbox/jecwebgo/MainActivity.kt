@@ -27,8 +27,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -314,6 +317,14 @@ class MainActivity : ComponentActivity() {
                 val selectedTvRoute = if (inSubroute && subRoute != "player") (subRoute ?: pagerRoute) else pagerRoute
                 val effectiveBottomBarHeight = if (isTvUi) 0.dp else 56.dp
 
+                val tvContentFocusRequester = remember { FocusRequester() }
+                val focusManager = LocalFocusManager.current
+                val jumpToTvContent: () -> Unit = {
+                    if (!runCatching { tvContentFocusRequester.requestFocus() }.getOrDefault(false)) {
+                        focusManager.moveFocus(FocusDirection.Down)
+                    }
+                }
+
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -333,15 +344,20 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     val idx = tabs.indexOfFirst { it.route == item.id }
                                     if (idx >= 0) {
-                                        if (item.id == "search" && tvPageIdx == idx) searchResetKey++
-                                        tvPageIdx = idx
+                                        if (tvPageIdx == idx) {
+                                            if (item.id == "search") searchResetKey++
+                                            jumpToTvContent()
+                                        } else {
+                                            tvPageIdx = idx
+                                        }
                                     }
                                 }
                             },
                             onRefresh = {
                                 tvPageIdx = 0
                                 tvRefreshNonce++
-                            }
+                            },
+                            onMoveDown = jumpToTvContent
                         )
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -360,6 +376,7 @@ class MainActivity : ComponentActivity() {
                                         tvRefreshNonce = tvRefreshNonce,
                                         isTv = true,
                                         isLowRam = tvLite,
+                                        contentFocusRequester = tvContentFocusRequester,
                                         vm = homeVm
                                     )
                                     1 -> SearchScreen(
@@ -368,6 +385,7 @@ class MainActivity : ComponentActivity() {
                                         resetKey = searchResetKey,
                                         isTv = true,
                                         isLowRam = tvLite,
+                                        contentFocusRequester = tvContentFocusRequester,
                                         vm = searchVm
                                     )
                                     2 -> DownloadScreenWin95(

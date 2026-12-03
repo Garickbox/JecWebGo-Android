@@ -106,9 +106,9 @@ fun AboutScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp, enabled = !refreshing)
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF151923))
-                            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp, enabled = !refreshing)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -145,9 +145,9 @@ fun AboutScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF151923))
-                            .tvFocusable(cornerRadius = 10.dp, borderWidth = 3.dp)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null

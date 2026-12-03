@@ -27,6 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,7 +53,7 @@ data class TvNavItem(
 )
 
 private val TvTopBg = Color(0xFF0E1118)
-private val TvAccent = Color(0xFF00A0D0)
+private val TvAccent = Color(0xFF00D4FF)
 private val TvTabShape = RoundedCornerShape(8.dp)
 
 /**
@@ -61,6 +66,7 @@ fun TvTopBar(
     selectedId: String,
     onSelect: (TvNavItem) -> Unit,
     onRefresh: () -> Unit,
+    onMoveDown: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
@@ -110,6 +116,12 @@ fun TvTopBar(
             .fillMaxWidth()
             .height(46.dp)
             .background(TvTopBg)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                    onMoveDown()
+                    true
+                } else false
+            }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -124,18 +136,18 @@ fun TvTopBar(
 
         items.forEach { item ->
             val selected = item.id == selectedId
-            val bg = if (selected) TvAccent.copy(alpha = 0.24f) else Color(0xFF171B26)
+            val bg = if (selected) Color(0xFF1E3A4C) else Color(0xFF171B26)
             val tint = if (selected) Color.White else Color(0xFFB4BCD0)
             Row(
                 modifier = Modifier
                     .height(32.dp)
-                    .clip(TvTabShape)
-                    .background(bg)
                     .tvFocusable(
                         focusedBorderColor = TvAccent,
                         cornerRadius = 8.dp,
-                        borderWidth = 2.dp
+                        borderWidth = 2.5.dp
                     )
+                    .clip(TvTabShape)
+                    .background(bg)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -173,13 +185,13 @@ fun TvTopBar(
         Box(
             modifier = Modifier
                 .height(30.dp)
-                .clip(TvTabShape)
-                .background(Color(0xFF171B26))
                 .tvFocusable(
                     focusedBorderColor = TvAccent,
                     cornerRadius = 8.dp,
-                    borderWidth = 2.dp
+                    borderWidth = 2.5.dp
                 )
+                .clip(TvTabShape)
+                .background(Color(0xFF171B26))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

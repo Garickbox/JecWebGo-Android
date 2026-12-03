@@ -11,15 +11,35 @@ object SettingsStore {
     private fun file(ctx: Context) = File(ctx.filesDir, "settings.json")
     private fun tmpFile(ctx: Context) = File(ctx.filesDir, "settings.json.tmp")
 
+    private const val PREFS_NAME = "jecweb_migrations"
+    private const val KEY_SUBS_OFF_V1 = "subs_default_off_v1"
+
     @Synchronized
-    fun load(ctx: Context): Settings = try {
-        val f = file(ctx)
-        if (!f.exists()) Settings()
-        else {
-            val txt = f.readText()
-            if (txt.isBlank()) Settings() else json.decodeFromString<Settings>(txt)
+    fun load(ctx: Context): Settings {
+        val loaded = try {
+            val f = file(ctx)
+            if (!f.exists()) Settings()
+            else {
+                val txt = f.readText()
+                if (txt.isBlank()) Settings() else json.decodeFromString<Settings>(txt)
+            }
+        } catch (_: Exception) { Settings() }
+
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(KEY_SUBS_OFF_V1, false)) {
+                prefs.edit().putBoolean(KEY_SUBS_OFF_V1, true).apply()
+                if (loaded.auto_russian_subs) {
+                    val migrated = loaded.copy(auto_russian_subs = false)
+                    save(ctx, migrated)
+                    return migrated
+                }
+            }
+            loaded
+        } catch (_: Exception) {
+            loaded
         }
-    } catch (_: Exception) { Settings() }
+    }
 
     @Synchronized
     fun save(ctx: Context, s: Settings) {
