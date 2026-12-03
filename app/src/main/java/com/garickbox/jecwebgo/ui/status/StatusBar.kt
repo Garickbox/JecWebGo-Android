@@ -17,8 +17,9 @@ import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.data.network.HttpClient
 import com.garickbox.jecwebgo.domain.TorrentRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import okhttp3.Request
 
 @Composable
@@ -32,9 +33,9 @@ fun StatusBar() {
 
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.coroutineScope {
-                val tsDef = kotlinx.coroutines.async(Dispatchers.IO) { TorrentRepository.isAlive() }
-                val jacDef = kotlinx.coroutines.async(Dispatchers.IO) {
+            coroutineScope {
+                val tsDef = async(Dispatchers.IO) { TorrentRepository.isAlive() }
+                val jacDef = async(Dispatchers.IO) {
                     runCatching {
                         val req = Request.Builder()
                             .url("https://jac.red/api/v1.0/torrents?search=jecwebprobe99")
@@ -42,7 +43,7 @@ fun StatusBar() {
                         HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
                     }.getOrDefault(false)
                 }
-                val posterDef = kotlinx.coroutines.async(Dispatchers.IO) {
+                val posterDef = async(Dispatchers.IO) {
                     runCatching {
                         val req = Request.Builder()
                             .url("https://raw.githubusercontent.com/Garickbox/JecWebGo-Android/data/torrents.json")
@@ -51,7 +52,7 @@ fun StatusBar() {
                         HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
                     }.getOrDefault(false)
                 }
-                val ageDef = kotlinx.coroutines.async(Dispatchers.IO) {
+                val ageDef = async(Dispatchers.IO) {
                     try {
                         val ms = com.garickbox.jecwebgo.data.network.DataRepository.cacheAge(ctx)
                         if (ms == Long.MAX_VALUE) null else ms / (1000L * 60 * 60)

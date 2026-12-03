@@ -209,8 +209,8 @@ object TorrentDownloader {
         while (!isCancelled()) {
             val n = input.read(buf)
             if (n <= 0) break
-            bb.clear()
-            bb.limit(n)
+            (bb as java.nio.Buffer).clear()
+            (bb as java.nio.Buffer).limit(n)
             while (bb.hasRemaining()) {
                 val w = channel.write(bb, pos)
                 if (w < 0) throw RuntimeException("channel.write -1")
