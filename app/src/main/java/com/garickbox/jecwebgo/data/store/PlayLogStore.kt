@@ -18,7 +18,11 @@ data class PlayLogEntry(
     val hash: String = "",
     val time: Long = 0L,
     val position: Long = 0L,
-    val duration: Long = 0L
+    val duration: Long = 0L,
+    val fileIndex: Int = 0,
+    val fileName: String = "",
+    val audioPref: String = "",
+    val watchedIndices: List<Int> = emptyList()
 )
 
 object PlayLogStore {
@@ -46,26 +50,84 @@ object PlayLogStore {
         }
     }
 
+    private fun matchesEntry(old: PlayLogEntry, targetMagnet: String, targetHash: String): Boolean {
+        val sameMagnet = targetMagnet.isNotBlank() && old.magnet == targetMagnet
+        val sameHash = targetHash.isNotBlank() && old.hash.equals(targetHash, ignoreCase = true)
+        return sameMagnet || sameHash
+    }
+
     suspend fun list(ctx: Context): List<PlayLogEntry> = withContext(Dispatchers.IO) {
         mutex.withLock { readUnsafe(ctx) }
+    }
+
+    suspend fun findMatch(ctx: Context, magnet: String, hash: String): PlayLogEntry? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            readUnsafe(ctx).lastOrNull { matchesEntry(it, magnet, hash) }
+        }
     }
 
     suspend fun add(ctx: Context, entry: PlayLogEntry, limit: Int = 100) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val existing = readUnsafe(ctx)
-            // Защита: если новый entry.magnet пуст, но старая запись с тем же hash имеет magnet — сохраняем magnet
-            val enriched = if (entry.magnet.isBlank() && entry.hash.isNotBlank()) {
-                val oldWithMagnet = existing.firstOrNull { it.hash == entry.hash && it.magnet.isNotBlank() }
-                if (oldWithMagnet != null) entry.copy(magnet = oldWithMagnet.magnet) else entry
-            } else entry
-            // Дедуп как в Go: удалить старую запись с тем же magnet (или hash если magnet пуст)
-            val cur = existing.filter { old ->
-                val sameMagnet = enriched.magnet.isNotBlank() && old.magnet == enriched.magnet
-                val sameHash = enriched.magnet.isBlank() && enriched.hash.isNotBlank() && old.hash == enriched.hash
-                !sameMagnet && !sameHash
-            }.toMutableList()
+            val oldMatch = existing.lastOrNull { matchesEntry(it, entry.magnet, entry.hash) }
+                ?: if (entry.magnet.isBlank() && entry.hash.isNotBlank()) {
+                    existing.firstOrNull { it.hash.equals(entry.hash, ignoreCase = true) }
+                } else null
+
+            val mergedMagnet = entry.magnet.ifBlank { oldMatch?.magnet.orEmpty() }
+            val mergedAudio = entry.audioPref.ifBlank { oldMatch?.audioPref.orEmpty() }
+            val effFileIndex = if (entry.fileIndex > 0) entry.fileIndex else (oldMatch?.fileIndex ?: 0)
+            val effFileName = entry.fileName.ifBlank {
+                if (effFileIndex == (oldMatch?.fileIndex ?: 0)) oldMatch?.fileName.orEmpty() else ""
+            }
+
+            // Не обнуляем прогресс при повторном открытии той же серии/фильма с position=0
+            val sameEpisode = oldMatch != null && (effFileIndex <= 0 || oldMatch.fileIndex <= 0 || effFileIndex == oldMatch.fileIndex)
+            val effPos = if (entry.position <= 0L && entry.duration <= 0L && sameEpisode) oldMatch!!.position else entry.position
+            val effDur = if (entry.duration <= 0L && sameEpisode) (oldMatch?.duration ?: 0L) else entry.duration
+
+            val watchedSet = LinkedHashSet<Int>()
+            oldMatch?.watchedIndices?.forEach { if (it > 0) watchedSet.add(it) }
+            entry.watchedIndices.forEach { if (it > 0) watchedSet.add(it) }
+            if (effFileIndex > 0 && effDur > 0L && effPos >= (effDur * 0.88).toLong()) {
+                watchedSet.add(effFileIndex)
+            }
+
+            val enriched = entry.copy(
+                magnet = mergedMagnet,
+                position = effPos,
+                duration = effDur,
+                fileIndex = effFileIndex,
+                fileName = effFileName,
+                audioPref = mergedAudio,
+                watchedIndices = watchedSet.toList()
+            )
+
+            val cur = existing.filter { old -> !matchesEntry(old, enriched.magnet, enriched.hash) }.toMutableList()
             cur.add(enriched)
             if (cur.size > limit) cur.subList(0, cur.size - limit).clear()
+            writeAtomicUnsafe(ctx, cur)
+            Unit
+        }
+    }
+
+    suspend fun updateAudioPref(ctx: Context, magnet: String, hash: String, audioPref: String) = withContext(Dispatchers.IO) {
+        if (audioPref.isBlank() || (magnet.isBlank() && hash.isBlank())) return@withContext
+        mutex.withLock {
+            val existing = readUnsafe(ctx).toMutableList()
+            val idx = existing.indexOfLast { matchesEntry(it, magnet, hash) }
+            if (idx >= 0) {
+                existing[idx] = existing[idx].copy(audioPref = audioPref)
+                writeAtomicUnsafe(ctx, existing)
+            }
+            Unit
+        }
+    }
+
+    suspend fun removeMatch(ctx: Context, magnet: String, hash: String) = withContext(Dispatchers.IO) {
+        if (magnet.isBlank() && hash.isBlank()) return@withContext
+        mutex.withLock {
+            val cur = readUnsafe(ctx).filter { old -> !matchesEntry(old, magnet, hash) }
             writeAtomicUnsafe(ctx, cur)
             Unit
         }

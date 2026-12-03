@@ -15,8 +15,6 @@ import kotlinx.coroutines.launch
 import com.garickbox.jecwebgo.util.toast
 
 object PlayActions {
-    // Singleton scope — живёт с процессом, не отменяется уходом Composable из composition.
-    // Иначе addWithFile / preloadFile / delay(3000) обрываются после nav.navigate("player").
     private val bgScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val VIDEO_EXT = setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
 
@@ -32,7 +30,15 @@ object PlayActions {
         }
     }
 
-    fun playPhone(ctx: Context, scope: CoroutineScope, magnet: String, title: String, poster: String = "", description: String = "") {
+    fun playPhone(
+        ctx: Context,
+        scope: CoroutineScope,
+        magnet: String,
+        title: String,
+        poster: String = "",
+        description: String = "",
+        preferredFileIndex: Int? = null
+    ) {
         if (magnet.isBlank()) {
             ctx.toast("Magnet пуст")
             return
@@ -40,8 +46,6 @@ object PlayActions {
         bgScope.launch {
             com.garickbox.jecwebgo.ui.player.PendingPlayer.openLoading(title, poster, description)
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Добавляем торрент...")
-
-            // ПАРАЛЛЕЛЬНО: remote TMDB через worker — если локально postera/desc нет
             if (poster.isBlank() || description.isBlank()) {
                 bgScope.launch {
                     try {
@@ -61,13 +65,12 @@ object PlayActions {
                     }
                 }
             }
-
             ensureTorrServerAlive(ctx)
             val result = TorrentRepository.addWithFile(magnet)
             android.util.Log.d("JecWeb", "play_phone result hash=${result?.hash?.take(8)} idx=${result?.firstVideoIndex}")
             val hash: String
-            val idx: Int
-            val fname: String
+            var idx: Int
+            var fname: String
             if (result == null) {
                 hash = com.garickbox.jecwebgo.util.MagnetUtil.hashOf(magnet)
                 idx = 1
@@ -83,8 +86,36 @@ object PlayActions {
                 fname = result.firstVideoName
                 android.util.Log.d("JecWeb", "playPhone: file=$fname idx=$idx hash=${hash.take(8)}")
             }
-            // ПРОГРЕВ: TorrServer должен набрать пиров ДО старта VLC,
-            // иначе первый play падает с EncounteredError (network-caching 15с не успевает)
+
+            // Восстановление сохранённой серии (и авто-переход к следующей, если текущая досмотрена >= 92%)
+            try {
+                val savedLog = PlayLogStore.findMatch(ctx, magnet, hash)
+                val targetFromUser = preferredFileIndex?.takeIf { it > 0 }
+                val savedIdx = targetFromUser ?: savedLog?.fileIndex ?: 0
+                if (savedIdx > 0) {
+                    val videoFiles = TorrentRepository.getFiles(hash)
+                        .filter { f -> f.path.substringAfterLast(".", "").lowercase() in VIDEO_EXT }
+                        .sortedBy { it.path }
+                    if (videoFiles.isNotEmpty()) {
+                        val posInList = videoFiles.indexOfFirst { it.id == savedIdx }
+                        if (posInList >= 0) {
+                            val finished = targetFromUser == null && savedLog != null &&
+                                savedLog.duration > 0L && savedLog.position >= (savedLog.duration * 0.92).toLong()
+                            val chosen = if (finished && posInList + 1 < videoFiles.size) {
+                                videoFiles[posInList + 1]
+                            } else {
+                                videoFiles[posInList]
+                            }
+                            idx = chosen.id
+                            fname = chosen.path.substringAfterLast("/")
+                            android.util.Log.d("JecWeb", "playPhone smart episode: idx=$idx file=$fname finishedPrev=$finished")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("JecWeb", "smart episode lookup fail: ${e.message}")
+            }
+
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Прогрев торрента...")
             bgScope.launch {
                 try {
@@ -127,10 +158,6 @@ object PlayActions {
         }
     }
 
-    /**
-     * Ищет первый видеофайл в торренте (не .srt/.sub/.ass/.nfo/.txt).
-     * Ждёт до 20 сек пока TorrServer получит file_stats.
-     */
     private suspend fun findVideoFile(hash: String, onProgress: (String) -> Unit = {}): TorrentFile? {
         val deadline = System.currentTimeMillis() + 60000L
         val startTime = System.currentTimeMillis()
@@ -144,7 +171,6 @@ object PlayActions {
                     ext in VIDEO_EXT
                 }
                 if (video != null) return video
-                // fallback: самый большой файл (обычно это видео)
                 return files.maxByOrNull { it.length }
             }
             kotlinx.coroutines.delay(1000)
@@ -153,7 +179,18 @@ object PlayActions {
     }
 
     private suspend fun openVlc(ctx: Context, hash: String, index: Int, title: String, magnet: String, fileName: String = "") {
-        PlayLogStore.add(ctx, PlayLogEntry("phone", title, magnet, hash, System.currentTimeMillis()/1000))
+        PlayLogStore.add(
+            ctx,
+            PlayLogEntry(
+                type = "phone",
+                title = title,
+                magnet = magnet,
+                hash = hash,
+                time = System.currentTimeMillis() / 1000,
+                fileIndex = index,
+                fileName = fileName
+            )
+        )
         val base = "http://127.0.0.1:8090/stream?link=$hash&index=$index&play"
         val url = "$base&t=${System.currentTimeMillis()}"
         val cleanT = com.garickbox.jecwebgo.util.TitleUtil.cleanTitle(title)

@@ -472,12 +472,33 @@ private fun TvSettingsContent(
     onSave: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val ctx = LocalContext.current
     val listState = rememberLazyListState()
     var editDialog by remember { mutableStateOf<TvEditField?>(null) }
     val saveFocus = remember { FocusRequester() }
+    var diagTs by remember { mutableStateOf<Boolean?>(null) }
+    var diagJr by remember { mutableStateOf<Boolean?>(null) }
+    var diagImg by remember { mutableStateOf<Boolean?>(null) }
+
     LaunchedEffect(Unit) {
         delay(80)
         runCatching { saveFocus.requestFocus() }
+        withContext(Dispatchers.IO) {
+            diagTs = runCatching { com.garickbox.jecwebgo.domain.TorrentRepository.isAlive() }.getOrDefault(false)
+            diagJr = runCatching {
+                val req = okhttp3.Request.Builder()
+                    .url("https://jac.red/api/v1.0/torrents?search=jecwebprobe99")
+                    .build()
+                com.garickbox.jecwebgo.data.network.HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+            }.getOrDefault(false)
+            diagImg = runCatching {
+                val req = okhttp3.Request.Builder()
+                    .url("https://raw.githubusercontent.com/Garickbox/JecWebGo-Android/data/torrents.json")
+                    .head()
+                    .build()
+                com.garickbox.jecwebgo.data.network.HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+            }.getOrDefault(false)
+        }
     }
 
     BackHandler(onBack = onCancel)
@@ -489,12 +510,12 @@ private fun TvSettingsContent(
             .padding(horizontal = 24.dp, vertical = 14.dp)
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            Modifier.fillMaxWidth().padding(bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                "⚙ Настройки",
+                "⚙ Настройки ТВ",
                 color = Color.White,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
@@ -508,13 +529,34 @@ private fun TvSettingsContent(
             }
             OutlinedButton(
                 onClick = onCancel,
-                modifier = Modifier.height(40.dp).tvFocusable(cornerRadius = 8.dp)
+                modifier = Modifier.height(40.dp).tvFocusable(cornerRadius = 8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
             ) {
                 Text("Назад", fontSize = 13.sp)
             }
         }
 
-        // Каждая настройка — отдельный item в LazyColumn: D-pad Up/Down скроллит построчно без застревания
+        // Компактная строка диагностики служб (перенесена с главного экрана)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+                .clip(TvRowShape)
+                .background(TvCardBg)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            TvDiagChip("TorrServer", diagTs)
+            TvDiagChip("JacRed", diagJr)
+            TvDiagChip("Постеры", diagImg)
+            TvDiagChip("База", dbCount > 0)
+            Spacer(Modifier.weight(1f))
+            if (!localIp.isNullOrBlank()) {
+                Text("LAN: $localIp:8099", fontSize = 11.sp, color = Color(0xFF9EA6B8))
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -529,38 +571,6 @@ private fun TvSettingsContent(
                     trailing = if (dbRefreshing) "Ждите" else "Обновить",
                     enabled = !dbRefreshing,
                     onClick = onRefreshDb
-                )
-            }
-
-            item(key = "hdr_behavior") { TvSectionHeader("⚙ Поведение") }
-            item(key = "bk_toggle") {
-                TvToggleRow(
-                    title = "Закладки включены",
-                    checked = s.enable_bookmarks,
-                    onToggle = { onUpdate(s.copy(enable_bookmarks = !s.enable_bookmarks)) }
-                )
-            }
-            item(key = "pl_toggle") {
-                TvToggleRow(
-                    title = "История просмотров включена",
-                    checked = s.enable_play_log,
-                    onToggle = { onUpdate(s.copy(enable_play_log = !s.enable_play_log)) }
-                )
-            }
-            item(key = "hist_limit") {
-                TvActionRow(
-                    title = "Лимит истории поиска",
-                    subtitle = "Нажмите OK, чтобы изменить",
-                    trailing = "$historyLimitText  ✎",
-                    onClick = { editDialog = TvEditField.HISTORY_LIMIT }
-                )
-            }
-            item(key = "log_limit") {
-                TvActionRow(
-                    title = "Лимит истории просмотров",
-                    subtitle = "Нажмите OK, чтобы изменить",
-                    trailing = "$playLogLimitText  ✎",
-                    onClick = { editDialog = TvEditField.PLAY_LOG_LIMIT }
                 )
             }
 
@@ -633,27 +643,42 @@ private fun TvSettingsContent(
                     onToggle = { onUpdate(s.copy(tv_lite_mode = !s.tv_lite_mode)) }
                 )
             }
-            item(key = "instant_cast") {
+
+            item(key = "hdr_behavior") { TvSectionHeader("⚙ Память и история") }
+            item(key = "bk_toggle") {
                 TvToggleRow(
-                    title = "1-клик запуск на запомненный ТВ",
-                    checked = s.tv_instant_cast,
-                    onToggle = { onUpdate(s.copy(tv_instant_cast = !s.tv_instant_cast)) }
+                    title = "Закладки включены",
+                    checked = s.enable_bookmarks,
+                    onToggle = { onUpdate(s.copy(enable_bookmarks = !s.enable_bookmarks)) }
                 )
             }
-            if (s.tv_cast_kind.isNotBlank() || s.tv_dlna_name.isNotBlank()) {
-                item(key = "forget_tv") {
-                    TvActionRow(
-                        title = "Сбросить запомненный ТВ",
-                        subtitle = "${s.tv_dlna_name.ifBlank { s.tv_ip }} (${s.tv_cast_kind.uppercase()})",
-                        trailing = "Сбросить",
-                        onClick = { onUpdate(s.copy(tv_cast_kind = "", tv_dlna_control_url = "", tv_dlna_name = "")) }
-                    )
-                }
+            item(key = "pl_toggle") {
+                TvToggleRow(
+                    title = "История просмотров и продолжение",
+                    checked = s.enable_play_log,
+                    onToggle = { onUpdate(s.copy(enable_play_log = !s.enable_play_log)) }
+                )
+            }
+            item(key = "hist_limit") {
+                TvActionRow(
+                    title = "Лимит истории поиска",
+                    subtitle = "Нажмите OK, чтобы изменить",
+                    trailing = "$historyLimitText  ✎",
+                    onClick = { editDialog = TvEditField.HISTORY_LIMIT }
+                )
+            }
+            item(key = "log_limit") {
+                TvActionRow(
+                    title = "Лимит истории просмотров",
+                    subtitle = "Нажмите OK, чтобы изменить",
+                    trailing = "$playLogLimitText  ✎",
+                    onClick = { editDialog = TvEditField.PLAY_LOG_LIMIT }
+                )
             }
             item(key = "tv_ip") {
                 TvActionRow(
-                    title = "IP телевизора",
-                    subtitle = localIp?.let { "IP этого устройства: $it:8099" } ?: "Нажмите OK, чтобы ввести IP",
+                    title = "IP приёмника ТВ",
+                    subtitle = localIp?.let { "IP этого ТВ: $it:8099" } ?: "Нажмите OK, чтобы ввести IP",
                     trailing = "${tvIpText.ifBlank { "не задан" }}  ✎",
                     onClick = { editDialog = TvEditField.TV_IP }
                 )
@@ -670,6 +695,9 @@ private fun TvSettingsContent(
         var draft by remember(field) { mutableStateOf(initial) }
         AlertDialog(
             onDismissRequest = { editDialog = null },
+            containerColor = TvCardBg,
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFD6DCE8),
             title = { Text(title) },
             text = {
                 OutlinedTextField(
@@ -700,10 +728,24 @@ private fun TvSettingsContent(
             dismissButton = {
                 OutlinedButton(
                     onClick = { editDialog = null },
-                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp)
+                    modifier = Modifier.tvFocusable(cornerRadius = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                 ) { Text("Отмена") }
             }
         )
+    }
+}
+
+@Composable
+private fun TvDiagChip(label: String, state: Boolean?) {
+    val color = when (state) {
+        true -> Color(0xFF4CAF50)
+        false -> Color(0xFFE53935)
+        null -> Color(0xFF788090)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(7.dp).background(color, androidx.compose.foundation.shape.CircleShape))
+        Text(label, color = Color(0xFFD0D6E4), fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 

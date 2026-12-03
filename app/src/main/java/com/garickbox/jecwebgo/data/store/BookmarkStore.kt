@@ -61,6 +61,15 @@ object BookmarkStore {
         }
     }
 
+    suspend fun removeByMagnet(ctx: Context, magnet: String) = withContext(Dispatchers.IO) {
+        if (magnet.isBlank()) return@withContext
+        mutex.withLock {
+            val cur = readUnsafe(ctx).filter { it.magnet != magnet }
+            writeAtomicUnsafe(ctx, cur)
+            Unit
+        }
+    }
+
     suspend fun clear(ctx: Context) = withContext(Dispatchers.IO) {
         mutex.withLock {
             try { writeAtomicUnsafe(ctx, emptyList()) } catch (_: Exception) {}

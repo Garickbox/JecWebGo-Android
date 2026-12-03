@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +31,11 @@ import com.garickbox.jecwebgo.ui.common.tvFocusable
 
 @Composable
 fun TmdbDetailsDialog(movie: TmdbMovie, onDismiss: () -> Unit, onSearch: (String) -> Unit, onActorClick: (Int, String) -> Unit = { _, _ -> }) {
+    val searchBtnFocus = remember { FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(60)
+        runCatching { searchBtnFocus.requestFocus() }
+    }
     Dialog(onDismissRequest = onDismiss) {
         Card(Modifier.fillMaxWidth().padding(8.dp).heightIn(max = 720.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -161,7 +168,7 @@ fun TmdbDetailsDialog(movie: TmdbMovie, onDismiss: () -> Unit, onSearch: (String
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { onSearch(movie.title); onDismiss() },
-                            modifier = Modifier.weight(1f).height(40.dp).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
+                            modifier = Modifier.weight(1f).height(40.dp).focusRequester(searchBtnFocus).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                         ) {
                             Text("🔍 Искать", fontSize = 12.sp, maxLines = 1, softWrap = false)

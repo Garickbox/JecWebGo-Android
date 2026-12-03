@@ -9,20 +9,12 @@ import android.provider.Settings
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.admin.TouchBlockerService
@@ -42,7 +35,6 @@ import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlinx.coroutines.delay
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
-import androidx.compose.ui.unit.Dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,14 +73,15 @@ internal fun BoxScope.PlayerControlsOverlay(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     val playFocusRequester = remember { FocusRequester() }
-    var clockStr by remember { mutableStateOf("") }
+    var clockNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
     LaunchedEffect(isTv) {
         if (isTv) {
             runCatching { playFocusRequester.requestFocus() }
-            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
             while (true) {
-                clockStr = fmt.format(Date())
-                delay(30_000L)
+                clockNowMs = System.currentTimeMillis()
+                delay(15_000L)
             }
         }
     }
@@ -97,7 +90,8 @@ internal fun BoxScope.PlayerControlsOverlay(
         Modifier.fillMaxWidth().align(Alignment.TopCenter)
             .background(Color.Black.copy(alpha = 0.65f))
             .padding(top = overscanPad, start = overscanPad, end = overscanPad)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .focusGroup(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -111,10 +105,15 @@ internal fun BoxScope.PlayerControlsOverlay(
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = 4.dp)
         )
-        if (isTv && clockStr.isNotBlank()) {
+        if (isTv) {
+            val nowStr = clockFmt.format(Date(clockNowMs))
+            val endsLabel = if (duration > position && duration > 0L) {
+                val remMs = ((duration - position).coerceAtLeast(0L) / playbackRate.coerceAtLeast(0.5f)).toLong()
+                " · до ${clockFmt.format(Date(clockNowMs + remMs))}"
+            } else ""
             Text(
-                clockStr,
-                color = Color.White.copy(alpha = 0.78f),
+                "$nowStr$endsLabel",
+                color = Color.White.copy(alpha = 0.85f),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(horizontal = 8.dp)
@@ -223,8 +222,9 @@ internal fun BoxScope.PlayerControlsOverlay(
         val curIdxInList = seriesList.indexOfFirst { it.id == currentIdx }
         val showPrev = seriesList.size > 1 && curIdxInList > 0
         val showNext = seriesList.size > 1 && curIdxInList >= 0 && curIdxInList < seriesList.size - 1
+        val showIntroSkip = isTv && seriesList.size > 1 && position < 360_000L && duration > 120_000L
         Row(
-            Modifier.fillMaxWidth().padding(top = 2.dp),
+            Modifier.fillMaxWidth().padding(top = 2.dp).focusGroup(),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -235,6 +235,16 @@ internal fun BoxScope.PlayerControlsOverlay(
             }
             IconButton(onClick = { mediaPlayer.time = (mediaPlayer.time - 10000).coerceAtLeast(0) }, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {
                 Icon(Icons.Filled.Replay10, contentDescription = "-10с", tint = Color.White)
+            }
+            if (showIntroSkip) {
+                TextButton(
+                    onClick = {
+                        val target = (mediaPlayer.time + 85_000L).coerceAtMost(duration - 5000L)
+                        mediaPlayer.time = target
+                    },
+                    modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) { Text("+85с Заставка", color = Color(0xFF00D4FF), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
             }
             if (audioTracksCount > 1) {
                 IconButton(onClick = onOpenAudio, modifier = Modifier.tvFocusable(cornerRadius = 10.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)) {

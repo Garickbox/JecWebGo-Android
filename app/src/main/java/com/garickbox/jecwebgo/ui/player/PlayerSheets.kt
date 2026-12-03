@@ -2,12 +2,14 @@ package com.garickbox.jecwebgo.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -80,11 +82,12 @@ private fun SheetOptionRow(
 internal fun AudioTrackSheet(
     audioTracks: List<Pair<Int, String>>,
     mediaPlayer: MediaPlayer,
-    onSelected: () -> Unit,
+    onSelected: (trackName: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val firstFocus = remember { FocusRequester() }
     val curAudio = remember { runCatching { mediaPlayer.audioTrack }.getOrDefault(-1) }
+    var audioDelayMs by remember { mutableLongStateOf(runCatching { mediaPlayer.getAudioDelay() / 1000L }.getOrDefault(0L)) }
     val targetIdx = remember(audioTracks, curAudio) {
         val found = audioTracks.indexOfFirst { it.first == curAudio }
         if (found >= 0) found else 0
@@ -104,11 +107,50 @@ internal fun AudioTrackSheet(
                     focusRequester = if (idx == targetIdx) firstFocus else null,
                     onClick = {
                         mediaPlayer.audioTrack = id
-                        onSelected()
+                        onSelected(name)
                         onDismiss()
                     }
                 )
             }
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = Color(0xFF2B3242))
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth().focusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                "Синхронизация: ${if (audioDelayMs > 0) "+$audioDelayMs" else "$audioDelayMs"} мс",
+                fontSize = 12.sp,
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = {
+                    audioDelayMs = (audioDelayMs - 100L).coerceIn(-5000L, 5000L)
+                    runCatching { mediaPlayer.setAudioDelay(audioDelayMs * 1000L) }
+                },
+                modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) { Text("−100мс", color = Color.White, fontSize = 11.sp) }
+            OutlinedButton(
+                onClick = {
+                    audioDelayMs = 0L
+                    runCatching { mediaPlayer.setAudioDelay(0L) }
+                },
+                modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) { Text("0", color = SheetAccent, fontSize = 11.sp) }
+            OutlinedButton(
+                onClick = {
+                    audioDelayMs = (audioDelayMs + 100L).coerceIn(-5000L, 5000L)
+                    runCatching { mediaPlayer.setAudioDelay(audioDelayMs * 1000L) }
+                },
+                modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) { Text("+100мс", color = Color.White, fontSize = 11.sp) }
         }
         Spacer(Modifier.height(10.dp))
         OutlinedButton(
@@ -133,6 +175,7 @@ internal fun SubtitleTrackSheet(
 ) {
     val firstFocus = remember { FocusRequester() }
     val curSpu = remember { runCatching { mediaPlayer.spuTrack }.getOrDefault(-1) }
+    var spuDelayMs by remember { mutableLongStateOf(runCatching { mediaPlayer.getSpuDelay() / 1000L }.getOrDefault(0L)) }
     LaunchedEffect(Unit) {
         delay(60)
         runCatching { firstFocus.requestFocus() }
@@ -164,7 +207,7 @@ internal fun SubtitleTrackSheet(
         HorizontalDivider(color = Color(0xFF2B3242))
         Spacer(Modifier.height(10.dp))
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -200,7 +243,43 @@ internal fun SubtitleTrackSheet(
             valueRange = 0.5f..2.0f,
             modifier = Modifier.fillMaxWidth().focusProperties { canFocus = false }
         )
-        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth().focusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                "Сдвиг: ${if (spuDelayMs > 0) "+$spuDelayMs" else "$spuDelayMs"} мс",
+                fontSize = 12.sp,
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = {
+                    spuDelayMs = (spuDelayMs - 100L).coerceIn(-10000L, 10000L)
+                    runCatching { mediaPlayer.setSpuDelay(spuDelayMs * 1000L) }
+                },
+                modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) { Text("−100мс", color = Color.White, fontSize = 11.sp) }
+            OutlinedButton(
+                onClick = {
+                    spuDelayMs = 0L
+                    runCatching { mediaPlayer.setSpuDelay(0L) }
+                },
+                modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) { Text("0", color = SheetAccent, fontSize = 11.sp) }
+            OutlinedButton(
+                onClick = {
+                    spuDelayMs = (spuDelayMs + 100L).coerceIn(-10000L, 10000L)
+                    runCatching { mediaPlayer.setSpuDelay(spuDelayMs * 1000L) }
+                },
+                modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) { Text("+100мс", color = Color.White, fontSize = 11.sp) }
+        }
+        Spacer(Modifier.height(10.dp))
         OutlinedButton(
             onClick = onDismiss,
             modifier = Modifier
@@ -235,7 +314,7 @@ internal fun SleepTimerSheet(
             if (r == 0) "${h}ч" else "${h}ч ${r}м"
         } else "${m}м"
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(vertical = 6.dp).focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -259,57 +338,46 @@ internal fun SleepTimerSheet(
         }
         Slider(
             value = minutes.toFloat(),
-            onValueChange = { minutes = it.toInt().coerceIn(1, 180); toEnd = false },
+            onValueChange = { minutes = it.toInt(); toEnd = false },
             valueRange = 1f..180f,
-            enabled = !toEnd,
             modifier = Modifier.fillMaxWidth().focusProperties { canFocus = false }
         )
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().padding(vertical = 4.dp).focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf(15, 30, 60, 90).forEach { m ->
+            listOf(15, 30, 45, 60).forEach { preset ->
+                val sel = !toEnd && minutes == preset
                 OutlinedButton(
-                    onClick = { minutes = m; toEnd = false },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
-                    contentPadding = PaddingValues(0.dp)
-                ) { Text(fmtMin(m), fontSize = 12.sp, color = Color.White) }
+                    onClick = { minutes = preset; toEnd = false },
+                    modifier = Modifier.weight(1f).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (sel) SheetRowSelBg else SheetRowBg,
+                        contentColor = if (sel) SheetAccent else Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                ) { Text("${preset}м", fontSize = 12.sp) }
             }
         }
         if (canEnd) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 10.dp, borderWidth = 2.5.dp)
-                    .clip(SheetRowShape)
-                    .background(if (toEnd) SheetRowSelBg else SheetRowBg)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { toEnd = !toEnd }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Checkbox(checked = toEnd, onCheckedChange = null)
-                Spacer(Modifier.width(8.dp))
-                Text("До конца файла (${formatTime(duration - position)})", color = Color.White)
-            }
+            SheetOptionRow(
+                selected = toEnd,
+                label = "До конца фильма",
+                onClick = { toEnd = !toEnd }
+            )
         }
-        Spacer(Modifier.height(14.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (sleepTimerMinutes != 0) {
+                OutlinedButton(
+                    onClick = { onStartSleepTimer(0, false); onDismiss() },
+                    modifier = Modifier.weight(1f).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp)
+                ) { Text("Выкл", color = Color.White) }
+            }
             OutlinedButton(
-                onClick = { onStartSleepTimer(0, false); onDismiss() },
-                modifier = Modifier
-                    .weight(1f)
-                    .tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp)
-            ) { Text("Выключить", color = Color.White) }
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp)
+            ) { Text("Отмена", color = Color.White) }
             Button(
                 onClick = {
                     if (toEnd) onStartSleepTimer(-1, true) else onStartSleepTimer(minutes, false)
@@ -409,6 +477,7 @@ internal fun SeriesPickerSheet(
     loadingSeries: Boolean,
     seriesList: List<TorrentFile>,
     currentIdx: Int,
+    watchedIndices: Set<Int> = emptySet(),
     onSelectSeries: (TorrentFile) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -434,6 +503,7 @@ internal fun SeriesPickerSheet(
             LazyColumn(Modifier.heightIn(max = 380.dp)) {
                 itemsIndexed(seriesList, key = { idx, f -> "ser_${f.id}_$idx" }) { idx, f ->
                     val isCurrent = f.id == currentIdx
+                    val isWatched = f.id in watchedIndices
                     val fName = f.path.substringAfterLast("/")
                     Row(
                         Modifier
@@ -453,24 +523,25 @@ internal fun SeriesPickerSheet(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isCurrent) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = SheetAccent)
-                        } else {
-                            Spacer(Modifier.width(24.dp))
+                        when {
+                            isCurrent -> Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = SheetAccent)
+                            isWatched -> Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF4CAF50))
+                            else -> Spacer(Modifier.width(24.dp))
                         }
-                        Column(Modifier.padding(start = 8.dp)) {
+                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
                             Text(
                                 fName,
-                                color = Color.White,
+                                color = if (isWatched && !isCurrent) Color(0xFFB4BCD0) else Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val watchedSuffix = if (isWatched && !isCurrent) " · Просмотрено" else ""
                             Text(
-                                "${(f.length / 1024 / 1024)} MB",
+                                "${(f.length / 1024 / 1024)} MB$watchedSuffix",
                                 fontSize = 11.sp,
-                                color = Color(0xFF9EA6B8)
+                                color = if (isWatched && !isCurrent) Color(0xFF4CAF50) else Color(0xFF9EA6B8)
                             )
                         }
                     }

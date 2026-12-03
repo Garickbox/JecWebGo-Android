@@ -16,12 +16,15 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -31,6 +34,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,6 +52,7 @@ import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.domain.TorrentRepository
 import com.garickbox.jecwebgo.ui.common.TvSupport
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +63,6 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
-import androidx.compose.ui.unit.dp
 
 @Composable
 fun PlayerScreen(
@@ -104,6 +111,17 @@ fun PlayerScreen(
             onBack = onBack,
             onError = { fallback() }
         )
+    }
+}
+
+private fun matchAudioTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
+    if (pref.isBlank() || tracks.isEmpty()) return null
+    tracks.firstOrNull { it.second.equals(pref, ignoreCase = true) }?.let { return it }
+    val pLower = pref.lowercase()
+    val tokens = pLower.split(Regex("[^\\p{L}\\p{Nd}]+")).filter { it.length >= 3 }
+    return tracks.firstOrNull { (_, name) ->
+        val nLower = name.lowercase()
+        nLower.contains(pLower) || pLower.contains(nLower) || tokens.any { tok -> nLower.contains(tok) }
     }
 }
 
@@ -175,6 +193,7 @@ private fun PlayerScreenImpl(
         else 0.dp
     }
     val rootFocusRequester = remember { FocusRequester() }
+    val nextUpFocusRequester = remember { FocusRequester() }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var seekStreakCount by remember { mutableIntStateOf(0) }
     var seekStreakDir by remember { mutableIntStateOf(0) }
@@ -229,6 +248,9 @@ private fun PlayerScreenImpl(
     var localPfd by remember { mutableStateOf<android.os.ParcelFileDescriptor?>(null) }
     var userSelectedAudio by remember { mutableStateOf(false) }
     var userSelectedSubs by remember { mutableStateOf(false) }
+    var preferredAudioName by remember { mutableStateOf("") }
+    var watchedEpisodes by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var dismissedNextForIdx by remember { mutableIntStateOf(-1) }
     var tracksLoadedOnce by remember { mutableStateOf(false) }
     var isSeriesTransition by remember { mutableStateOf(false) }
     var preloadedNextFor by remember { mutableLongStateOf(-1L) }
@@ -248,46 +270,78 @@ private fun PlayerScreenImpl(
         val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
         val snapPos = position
         val snapDur = duration
+        val snapIdx = currentIdx
+        val snapFile = currentFileName
+        val snapAudio = preferredAudioName
+        val nextWatched = if (snapDur > 0L && snapPos >= (snapDur * 0.88).toLong() && snapIdx > 0) {
+            watchedEpisodes + snapIdx
+        } else watchedEpisodes
+        if (nextWatched !== watchedEpisodes) watchedEpisodes = nextWatched
         if ((hash.isNotBlank() || localKey.isNotBlank()) && snapPos > 30_000L && snapDur > 0L) {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    PlayLogStore.add(context, PlayLogEntry(
-                        "phone", mainTitle, logMagnet, hash,
-                        System.currentTimeMillis() / 1000, snapPos, snapDur
-                    ))
+                    PlayLogStore.add(
+                        context,
+                        PlayLogEntry(
+                            type = "phone",
+                            title = mainTitle,
+                            magnet = logMagnet,
+                            hash = hash,
+                            time = System.currentTimeMillis() / 1000,
+                            position = snapPos,
+                            duration = snapDur,
+                            fileIndex = snapIdx,
+                            fileName = snapFile,
+                            audioPref = snapAudio,
+                            watchedIndices = nextWatched.toList()
+                        )
+                    )
                 } catch (_: Exception) {}
             }
         }
     }
 
     fun exitPlayer() {
-        TouchBlockerService.stop(context)
         savePlaybackPositionNow()
         onBack()
     }
 
-    BackHandler {
-        if (isTv && controlsVisible) {
-            controlsVisible = false
-        } else if (isTv && firstFrameReady && !uiLocked) {
-            val now = System.currentTimeMillis()
-            if (now - lastBackPressMs <= 2500L) {
-                exitPlayer()
-            } else {
-                lastBackPressMs = now
-                gestureHint = "⬅ Нажмите «Назад» ещё раз для выхода"
-                gestureVisible = true
-                remoteOsdNonce++
-            }
-        } else {
+    BackHandler(enabled = uiLocked) { lockIconPulse = true }
+
+    val nextEpisode = remember(seriesList, currentIdx) {
+        if (seriesList.size <= 1) null
+        else {
+            val idx = seriesList.indexOfFirst { it.id == currentIdx }
+            if (idx >= 0) seriesList.getOrNull(idx + 1) else null
+        }
+    }
+    val anySheetOpen = audioSheet || subSheet || seriesSheet || speedMenuSheet || aspectMenuSheet || sleepSheet || restrictedSettingsDialog
+    val showNextUp = isTv && firstFrameReady && !uiLocked && !isInPip && !stopAtFileEnd &&
+        nextEpisode != null && duration > 90_000L && (duration - position) in 1_000L..25_000L &&
+        dismissedNextForIdx != currentIdx
+
+    BackHandler(enabled = isTv && !uiLocked && !controlsVisible && !anySheetOpen && showNextUp) {
+        dismissedNextForIdx = currentIdx
+    }
+
+    BackHandler(enabled = isTv && !uiLocked && controlsVisible) {
+        controlsVisible = false
+    }
+
+    BackHandler(enabled = isTv && !uiLocked && !controlsVisible && !anySheetOpen && !showNextUp) {
+        val now = System.currentTimeMillis()
+        if (!firstFrameReady || now - lastBackPressMs <= 2500L) {
             exitPlayer()
+        } else {
+            lastBackPressMs = now
+            context.toast("Нажмите «Назад» ещё раз для выхода")
         }
     }
 
     DisposableEffect(Unit) {
         val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(c: Context?, i: Intent?) {
-                if (i?.action == TouchBlockerService.ACTION_UNLOCK) {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == TouchBlockerService.ACTION_UNLOCK) {
                     uiLocked = false
                     lockIconPulse = false
                     try { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED } catch (_: Exception) {}
@@ -399,6 +453,7 @@ private fun PlayerScreenImpl(
                 }
                 MediaPlayer.Event.EndReached -> {
                     android.util.Log.d("JecWeb", "EndReached seriesList=${seriesList.size} curIdx=$currentIdx stopAtFileEnd=$stopAtFileEnd")
+                    if (currentIdx > 0) watchedEpisodes = watchedEpisodes + currentIdx
                     if (stopAtFileEnd) {
                         android.util.Log.d("JecWeb", "EndReached: sleep timer stopAtFileEnd -> pause")
                         runCatching { mediaPlayer.pause() }
@@ -418,10 +473,10 @@ private fun PlayerScreenImpl(
                                 android.util.Log.d("JecWeb", "auto-next: $fName id=${next.id}")
                             } else {
                                 android.util.Log.d("JecWeb", "auto-next: last, back")
-                                onBack()
+                                exitPlayer()
                             }
                         } else {
-                            onBack()
+                            exitPlayer()
                         }
                     }
                 }
@@ -493,18 +548,7 @@ private fun PlayerScreenImpl(
                     backgroundedAt = System.currentTimeMillis()
                     if (!PipState.isInPip.value) {
                         wasPlayingBeforeBackground = runCatching { mediaPlayer.isPlaying }.getOrDefault(isPlaying)
-                        val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                        if ((hash.isNotBlank() || localKey.isNotBlank()) && position > 1000 && duration > 0) {
-                            CoroutineScope(Dispatchers.IO).launch {
-                                try {
-                                    PlayLogStore.add(context, PlayLogEntry(
-                                        "phone", mainTitle, logMagnet, hash,
-                                        System.currentTimeMillis() / 1000, position, duration
-                                    ))
-                                    android.util.Log.d("JecWeb", "ON_STOP save: pos=$position/$duration key=${localKey.ifBlank { hash }.take(8)}")
-                                } catch (_: Exception) {}
-                            }
-                        }
+                        savePlaybackPositionNow()
                         val savedPos = position
                         runCatching { mediaPlayer.pause() }
                         android.util.Log.d("JecWeb", "ON_STOP без PiP -> pause() wasPlaying=$wasPlayingBeforeBackground at ${savedPos}ms")
@@ -601,20 +645,12 @@ private fun PlayerScreenImpl(
         context.toast("🌙 Таймер сна: пауза", Toast.LENGTH_LONG)
         delay(500L)
         val act = activity ?: context.findActivity()
-        android.util.Log.d("JecWeb", "sleep timer: activity=$act")
         if (AdminReceiver.isActive(context)) {
-            try {
-                dpm.lockNow()
-                android.util.Log.d("JecWeb", "sleep timer: lockNow OK")
-            } catch (e: Exception) {
-                android.util.Log.e("JecWeb", "sleep timer: lockNow fail: ${e.message}")
-            }
+            try { dpm.lockNow() } catch (_: Exception) {}
         }
         try {
             act?.finishAndRemoveTask()
-            android.util.Log.d("JecWeb", "sleep timer: finishAndRemoveTask OK")
-        } catch (e: Exception) {
-            android.util.Log.e("JecWeb", "sleep timer: finish fail: ${e.message}")
+        } catch (_: Exception) {
             try { act?.finishAffinity() } catch (_: Exception) {}
         }
         sleepTimerEndMs = 0L
@@ -645,6 +681,7 @@ private fun PlayerScreenImpl(
         playbackRate = 1.0f
         vlcErrorCount = 0
         preloadedNextFor = -1L
+        dismissedNextForIdx = -1
         userSelectedAudio = false
         userSelectedSubs = false
         tracksLoadedOnce = false
@@ -653,45 +690,24 @@ private fun PlayerScreenImpl(
         val isAvi = currentFileName.endsWith(".avi", ignoreCase = true)
         val autoRusSubsInit = runCatching { SettingsStore.load(context).auto_russian_subs }.getOrDefault(false)
         android.util.Log.d("JecWeb", "PlayerScreen play local=$isLocal file=$currentFileName hw=$hwMode isAvi=$isAvi autoSubs=$autoRusSubsInit url=$currentUrl")
-
-        val media: Media
-        if (isLocal && currentUrl.startsWith("content://")) {
+        val media: Media = if (isLocal) {
             val uri = Uri.parse(currentUrl)
-            val pfd = try { context.contentResolver.openFileDescriptor(uri, "r") } catch (e: Exception) {
-                android.util.Log.e("JecWeb", "openFileDescriptor fail: ${e.message}")
-                null
-            }
-            if (pfd == null) {
-                android.util.Log.e("JecWeb", "local file not accessible: $currentUrl")
-                onError()
-                return@LaunchedEffect
-            }
+            val pfd = if (uri.scheme == "content") {
+                try { context.contentResolver.openFileDescriptor(uri, "r") }
+                catch (e: Exception) { android.util.Log.e("JecWeb", "openFD fail: ${e.message}"); null }
+            } else null
             localPfd?.let { runCatching { it.close() } }
             localPfd = pfd
-            android.util.Log.d("JecWeb", "local play via fd=${pfd.fd} file=$currentFileName")
-            media = Media(libVLC, pfd.fileDescriptor).apply {
-                setHWDecoderEnabled(false, false)
-                addOption(":avcodec-hw=disabled")
-                if (!autoRusSubsInit) {
-                    addOption(":sub-track=-1")
-                    addOption(":no-sub-autodetect-file")
+            if (pfd != null) {
+                Media(libVLC, pfd.fileDescriptor)
+            } else {
+                Media(libVLC, uri)
+            }.apply {
+                when (hwMode) {
+                    "full" -> setHWDecoderEnabled(true, true)
+                    "auto" -> setHWDecoderEnabled(true, false)
+                    "sw" -> setHWDecoderEnabled(false, false)
                 }
-                if (spuTextScale != 1.0f) addOption(":sub-text-scale=$spuTextScale")
-                addOption(":file-caching=15000")
-                addOption(":start-time=0")
-                addOption(":clock-jitter=0")
-                addOption(":clock-synchro=0")
-                if (isAvi) {
-                    addOption(":demux=avformat")
-                    addOption(":no-seektable")
-                }
-            }
-        } else if (isLocal && currentUrl.startsWith("file://")) {
-            val path = Uri.parse(currentUrl).path ?: currentUrl.removePrefix("file://")
-            android.util.Log.d("JecWeb", "local play via path=$path")
-            media = Media(libVLC, path).apply {
-                setHWDecoderEnabled(false, false)
-                addOption(":avcodec-hw=disabled")
                 if (!autoRusSubsInit) {
                     addOption(":sub-track=-1")
                     addOption(":no-sub-autodetect-file")
@@ -705,7 +721,7 @@ private fun PlayerScreenImpl(
                 }
             }
         } else {
-            media = Media(libVLC, Uri.parse(currentUrl)).apply {
+            Media(libVLC, Uri.parse(currentUrl)).apply {
                 if (!autoRusSubsInit) {
                     addOption(":sub-track=-1")
                     addOption(":no-sub-autodetect-file")
@@ -739,7 +755,7 @@ private fun PlayerScreenImpl(
         val playOk = mediaPlayer.play()
         android.util.Log.d("JecWeb", "VLC play() ok=$playOk isAvi=$isAvi hw=$hwMode")
 
-        if (hash.isNotBlank()) {
+        if (hash.isNotBlank() && seriesList.isEmpty()) {
             scope.launch {
                 try {
                     seriesList = TorrentRepository.getFiles(hash)
@@ -763,19 +779,26 @@ private fun PlayerScreenImpl(
                     waited += 300
                 }
                 try {
-                    val list = PlayLogStore.list(context)
-                    val log = if (localKey.isNotBlank()) list.firstOrNull { it.magnet == localKey }
-                    else if (hash.isNotBlank()) list.firstOrNull { it.hash == hash }
-                    else null
-                    if (log != null && log.position > 60000 && duration > 0 && log.position < duration * 0.95) {
-                        mediaPlayer.time = log.position
-                        position = log.position
-                        gestureHint = "⏩ Продолжение · ${formatTime(log.position)}"
-                        gestureVisible = true
-                        remoteOsdNonce++
-                        android.util.Log.d("JecWeb", "resume from ${log.position}/$duration key=${localKey.ifBlank { hash }.take(8)}")
-                    } else if (log != null) {
-                        android.util.Log.d("JecWeb", "resume skip: pos=${log.position} dur=$duration")
+                    val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                    val log = PlayLogStore.findMatch(context, logMagnet, hash)
+                    if (log != null) {
+                        if (log.audioPref.isNotBlank() && preferredAudioName.isBlank()) {
+                            preferredAudioName = log.audioPref
+                        }
+                        if (log.watchedIndices.isNotEmpty()) {
+                            watchedEpisodes = watchedEpisodes + log.watchedIndices
+                        }
+                        val sameEpisode = log.fileIndex <= 0 || log.fileIndex == currentIdx
+                        if (sameEpisode && log.position > 60000 && duration > 0 && log.position < duration * 0.95) {
+                            mediaPlayer.time = log.position
+                            position = log.position
+                            gestureHint = "⏩ Продолжение · ${formatTime(log.position)}"
+                            gestureVisible = true
+                            remoteOsdNonce++
+                            android.util.Log.d("JecWeb", "resume from ${log.position}/$duration ep=$currentIdx")
+                        } else {
+                            android.util.Log.d("JecWeb", "resume skip: sameEp=$sameEpisode pos=${log.position} dur=$duration")
+                        }
                     }
                 } catch (e: Exception) {
                     android.util.Log.e("JecWeb", "resume err: ${e.message}")
@@ -784,7 +807,6 @@ private fun PlayerScreenImpl(
         }
     }
 
-    val anySheetOpen = audioSheet || subSheet || seriesSheet || speedMenuSheet || aspectMenuSheet || sleepSheet || restrictedSettingsDialog
     LaunchedEffect(controlsVisible, keyActivityNonce, anySheetOpen) {
         if (controlsVisible && !anySheetOpen) {
             delay(if (isTv) 5000L else 4000L)
@@ -803,17 +825,16 @@ private fun PlayerScreenImpl(
     LaunchedEffect(
         controlsVisible,
         firstFrameReady,
-        audioSheet,
-        subSheet,
-        seriesSheet,
-        speedMenuSheet,
-        aspectMenuSheet,
-        sleepSheet,
-        restrictedSettingsDialog
+        anySheetOpen,
+        showNextUp
     ) {
-        val anySheet = audioSheet || subSheet || seriesSheet || speedMenuSheet || aspectMenuSheet || sleepSheet || restrictedSettingsDialog
-        if (isTv && firstFrameReady && !controlsVisible && !anySheet) {
-            runCatching { rootFocusRequester.requestFocus() }
+        if (isTv && firstFrameReady && !controlsVisible && !anySheetOpen) {
+            if (showNextUp) {
+                delay(60)
+                runCatching { nextUpFocusRequester.requestFocus() }
+            } else {
+                runCatching { rootFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -855,11 +876,27 @@ private fun PlayerScreenImpl(
                 val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
                 if ((hash.isNotBlank() || localKey.isNotBlank()) && position > 60000 && duration > 0) {
                     try {
-                        PlayLogStore.add(context, PlayLogEntry(
-                            "phone", mainTitle, logMagnet, hash,
-                            System.currentTimeMillis() / 1000, position, duration
-                        ))
-                        android.util.Log.d("JecWeb", "save pos $position/$duration key=${localKey.ifBlank { hash }.take(8)}")
+                        val updatedWatched = if (duration > 0L && position >= (duration * 0.88).toLong() && currentIdx > 0) {
+                            watchedEpisodes + currentIdx
+                        } else watchedEpisodes
+                        if (updatedWatched !== watchedEpisodes) watchedEpisodes = updatedWatched
+                        PlayLogStore.add(
+                            context,
+                            PlayLogEntry(
+                                type = "phone",
+                                title = mainTitle,
+                                magnet = logMagnet,
+                                hash = hash,
+                                time = System.currentTimeMillis() / 1000,
+                                position = position,
+                                duration = duration,
+                                fileIndex = currentIdx,
+                                fileName = currentFileName,
+                                audioPref = preferredAudioName,
+                                watchedIndices = updatedWatched.toList()
+                            )
+                        )
+                        android.util.Log.d("JecWeb", "save pos $position/$duration ep=$currentIdx")
                     } catch (_: Exception) {}
                 }
             }
@@ -890,11 +927,23 @@ private fun PlayerScreenImpl(
             val autoRusAudio = settings?.auto_russian_audio ?: true
             val autoRusSubs = settings?.auto_russian_subs ?: false
 
-            if (!userSelectedAudio && audioTracks.isNotEmpty() && autoRusAudio) {
-                val rusAudio = audioTracks.firstOrNull { (_, name) -> isRussianTrack(name) }
-                if (rusAudio != null && mediaPlayer.audioTrack != rusAudio.first) {
-                    mediaPlayer.audioTrack = rusAudio.first
-                    android.util.Log.d("JecWeb", "auto audio: ${rusAudio.second} (id=${rusAudio.first})")
+            // Читаем сохранённую озвучку, если ещё не подгрузилась
+            if (preferredAudioName.isBlank() && (hash.isNotBlank() || localKey.isNotBlank())) {
+                val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                preferredAudioName = runCatching { PlayLogStore.findMatch(context, logMagnet, hash)?.audioPref }.getOrNull().orEmpty()
+            }
+
+            if (!userSelectedAudio && audioTracks.isNotEmpty()) {
+                val prefMatch = matchAudioTrackByPref(audioTracks, preferredAudioName)
+                if (prefMatch != null && mediaPlayer.audioTrack != prefMatch.first) {
+                    mediaPlayer.audioTrack = prefMatch.first
+                    android.util.Log.d("JecWeb", "pref audio: ${prefMatch.second} (id=${prefMatch.first})")
+                } else if (autoRusAudio) {
+                    val rusAudio = audioTracks.firstOrNull { (_, name) -> isRussianTrack(name) }
+                    if (rusAudio != null && mediaPlayer.audioTrack != rusAudio.first) {
+                        mediaPlayer.audioTrack = rusAudio.first
+                        android.util.Log.d("JecWeb", "auto audio: ${rusAudio.second} (id=${rusAudio.first})")
+                    }
                 }
             }
 
@@ -1036,19 +1085,27 @@ private fun PlayerScreenImpl(
                         showRemoteOsd("⏮ Предыдущая серия")
                         true
                     }
+                    AndroidKeyEvent.KEYCODE_CAPTIONS -> {
+                        subSheet = true
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
+                        audioSheet = true
+                        true
+                    }
                     AndroidKeyEvent.KEYCODE_MENU,
                     AndroidKeyEvent.KEYCODE_INFO -> {
                         controlsVisible = !controlsVisible
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible && !showNextUp) {
                             seekByRemote(-1)
                             true
                         } else false
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible && !showNextUp) {
                             seekByRemote(1)
                             true
                         } else false
@@ -1056,14 +1113,14 @@ private fun PlayerScreenImpl(
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                     AndroidKeyEvent.KEYCODE_ENTER,
                     AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible && !showNextUp) {
                             controlsVisible = true
                             true
                         } else false
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_UP,
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (!controlsVisible) {
+                        if (!controlsVisible && !showNextUp) {
                             controlsVisible = true
                             true
                         } else false
@@ -1129,6 +1186,67 @@ private fun PlayerScreenImpl(
                 )
             }
 
+            if (showNextUp && nextEpisode != null) {
+                val remSec = ((duration - position) / 1000L).coerceAtLeast(1L)
+                val nextName = nextEpisode.path.substringAfterLast("/")
+                Card(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 18.dp + overscanPad,
+                            bottom = (if (controlsVisible) 128.dp else 24.dp) + overscanPad
+                        )
+                        .widthIn(max = 370.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.5.dp, Color(0xFF00D4FF)),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xE8131823), contentColor = Color.White)
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            "Следующая серия через ${remSec}с",
+                            color = Color(0xFF00D4FF),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            nextName,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            Modifier.fillMaxWidth().focusGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (currentIdx > 0) watchedEpisodes = watchedEpisodes + currentIdx
+                                    selectSeriesFile(nextEpisode)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .focusRequester(nextUpFocusRequester)
+                                    .tvFocusable(cornerRadius = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp)
+                            ) { Text("▶ Смотреть", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            OutlinedButton(
+                                onClick = { dismissedNextForIdx = currentIdx },
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .tvFocusable(cornerRadius = 8.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) { Text("Скрыть", fontSize = 12.sp) }
+                        }
+                    }
+                }
+            }
+
             if (uiLocked) {
                 PlayerLockedOverlay(
                     context = context,
@@ -1170,7 +1288,14 @@ private fun PlayerScreenImpl(
         AudioTrackSheet(
             audioTracks = audioTracks,
             mediaPlayer = mediaPlayer,
-            onSelected = { userSelectedAudio = true },
+            onSelected = { trackName ->
+                userSelectedAudio = true
+                preferredAudioName = trackName
+                val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                scope.launch(Dispatchers.IO) {
+                    PlayLogStore.updateAudioPref(context, logMagnet, hash, trackName)
+                }
+            },
             onDismiss = { audioSheet = false }
         )
     }
@@ -1222,6 +1347,7 @@ private fun PlayerScreenImpl(
             loadingSeries = loadingSeries,
             seriesList = seriesList,
             currentIdx = currentIdx,
+            watchedIndices = watchedEpisodes,
             onSelectSeries = { f -> selectSeriesFile(f) },
             onDismiss = { seriesSheet = false }
         )
