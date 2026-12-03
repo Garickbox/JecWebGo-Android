@@ -9,7 +9,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +28,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.garickbox.jecwebgo.data.download.DownloadItem
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.common.win95.Win95Button
 import com.garickbox.jecwebgo.ui.common.win95.Win95Text
 import com.garickbox.jecwebgo.ui.common.win95.Win95TitleBar
@@ -154,6 +162,7 @@ private fun MenuItem(label: String, isOpen: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .background(if (isOpen) Win95Colors.Navy else Win95Colors.Face)
+            .tvFocusable(focusedBorderColor = Win95Colors.Navy, cornerRadius = 0.dp, borderWidth = 2.dp, liteMode = true)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -195,6 +204,7 @@ private fun DropdownOption(
         Modifier
             .fillMaxWidth()
             .background(Win95Colors.Face)
+            .tvFocusable(focusedBorderColor = Win95Colors.Navy, cornerRadius = 0.dp, borderWidth = 2.dp, enabled = !disabled)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -240,6 +250,7 @@ internal fun Win95Toolbar(
     filter: DownloadUiState.Filter,
     onFilterChange: (DownloadUiState.Filter) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -255,6 +266,7 @@ internal fun Win95Toolbar(
                 .height(22.dp)
                 .background(Win95Colors.White)
                 .win95Bevel(raised = false, thickness = 2.dp)
+                .tvFocusable(focusedBorderColor = Win95Colors.Navy, cornerRadius = 0.dp, borderWidth = 2.dp)
                 .padding(horizontal = 4.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -276,7 +288,23 @@ internal fun Win95Toolbar(
                 ),
                 singleLine = true,
                 cursorBrush = SolidColor(Win95Colors.Text),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown) {
+                            when (ev.key) {
+                                Key.DirectionDown -> {
+                                    focusManager.moveFocus(FocusDirection.Down)
+                                    true
+                                }
+                                Key.DirectionUp -> {
+                                    focusManager.moveFocus(FocusDirection.Up)
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else false
+                    }
             )
         }
         FilterDropdownWin95(filter, onFilterChange)
@@ -299,6 +327,7 @@ private fun FilterDropdownWin95(current: DownloadUiState.Filter, onSelect: (Down
                 .height(22.dp)
                 .background(Win95Colors.Face)
                 .win95Bevel(raised = true, thickness = 2.dp)
+                .tvFocusable(focusedBorderColor = Win95Colors.Navy, cornerRadius = 0.dp, borderWidth = 2.dp, liteMode = true)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -375,6 +404,7 @@ private fun Win95SmallBtn(label: String, onClick: () -> Unit) {
             .height(18.dp)
             .background(Win95Colors.Face)
             .win95Bevel(raised = true, thickness = 1.dp)
+            .tvFocusable(focusedBorderColor = Win95Colors.Navy, cornerRadius = 0.dp, borderWidth = 2.dp, liteMode = true)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

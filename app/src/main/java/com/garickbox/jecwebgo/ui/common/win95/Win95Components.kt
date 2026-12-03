@@ -86,21 +86,27 @@ private fun Modifier.androidxClickable(
 fun Win95Checkbox(
     checked: Boolean,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusable: Boolean = true
 ) {
     Box(
         modifier = modifier
             .size(15.dp)
             .background(Win95Colors.White)
             .win95Bevel(raised = false, thickness = 1.dp)
-            .tvFocusable(
-                focusedBorderColor = Win95Colors.Navy,
-                cornerRadius = 0.dp,
-                borderWidth = 2.dp,
-                liteMode = true,
-                scaleOnFocus = 1f
-            )
-            .androidxClickable(remember { MutableInteractionSource() }) { onToggle() },
+            .then(
+                if (focusable) {
+                    Modifier
+                        .tvFocusable(
+                            focusedBorderColor = Win95Colors.Navy,
+                            cornerRadius = 0.dp,
+                            borderWidth = 2.dp,
+                            liteMode = true,
+                            scaleOnFocus = 1f
+                        )
+                        .androidxClickable(remember { MutableInteractionSource() }) { onToggle() }
+                } else Modifier
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (checked) {

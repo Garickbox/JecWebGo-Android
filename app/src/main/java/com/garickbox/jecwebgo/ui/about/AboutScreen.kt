@@ -6,8 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.data.network.DataRepository
+import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.common.win95.Win95Button
 import com.garickbox.jecwebgo.ui.common.win95.Win95TitleBar
 import com.garickbox.jecwebgo.ui.common.win95.win95Bevel
@@ -69,13 +69,14 @@ fun AboutScreen(
                 showClose = true
             )
 
-            Column(
+            LazyColumn(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(6.dp)
             ) {
+                item(key = "about_body") {
+                Column(Modifier.fillMaxWidth()) {
                 // ═══ Шапка ═══
                 Column(
                     Modifier
@@ -134,6 +135,12 @@ fun AboutScreen(
                         .fillMaxWidth()
                         .background(Win95Colors.Face)
                         .win95Bevel(raised = true, thickness = 2.dp)
+                        .tvFocusable(
+                            focusedBorderColor = Win95Colors.Navy,
+                            cornerRadius = 0.dp,
+                            borderWidth = 2.dp,
+                            liteMode = true
+                        )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -224,6 +231,8 @@ fun AboutScreen(
                         fontFamily = FontFamily.Monospace,
                         color = Win95Colors.TextDim
                     )
+                }
+                }
                 }
             }
 

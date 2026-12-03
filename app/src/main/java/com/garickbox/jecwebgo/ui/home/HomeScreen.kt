@@ -64,6 +64,8 @@ private fun posterUrl(poster: String): String {
 fun HomeScreen(
     onOpenSearch: (String) -> Unit,
     tvRefreshNonce: Int = 0,
+    isTv: Boolean = false,
+    isLowRam: Boolean = false,
     vm: HomeViewModel = viewModel()
 ) {
     val s by vm.state.collectAsState()
@@ -117,10 +119,13 @@ fun HomeScreen(
                 else -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 140.dp),
                     modifier = Modifier.fillMaxSize().padding(8.dp),
-                    contentPadding = PaddingValues(bottom = 96.dp),
+                    contentPadding = PaddingValues(
+                        top = if (isTv) 40.dp else 0.dp,
+                        bottom = if (isTv) 16.dp else 96.dp
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) { itemsIndexed(s.items, key = { idx, g -> "${g.cleanTitle}|${g.year}|$idx" }) { _, g -> GroupCard(g) { selected = g } } }
+                ) { itemsIndexed(s.items, key = { idx, g -> "${g.cleanTitle}|${g.year}|$idx" }) { _, g -> GroupCard(g, isLowRam = isLowRam) { selected = g } } }
             }
         }
         }
@@ -149,7 +154,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun GroupCard(g: GroupedTorrent, onClick: () -> Unit) {
+private fun GroupCard(g: GroupedTorrent, isLowRam: Boolean = false, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -163,10 +168,10 @@ private fun GroupCard(g: GroupedTorrent, onClick: () -> Unit) {
                 Alignment.Center) { Text("🎬", fontSize = 32.sp) }
             if (url.isNotBlank()) {
                 val ctx2 = LocalContext.current
-                val req = remember(url) {
+                val req = remember(url, isLowRam) {
                     coil.request.ImageRequest.Builder(ctx2)
                         .data(url)
-                        .size(400, 600)
+                        .size(if (isLowRam) 240 else 400, if (isLowRam) 360 else 600)
                         .crossfade(false)
                         .build()
                 }
@@ -195,11 +200,12 @@ private fun GroupCard(g: GroupedTorrent, onClick: () -> Unit) {
                 }
             }
             if (g.rating > 0.0) {
+                val ratingStr = remember(g.rating) { "★ %.1f".format(g.rating) }
                 Box(Modifier.align(Alignment.TopStart).padding(6.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(Color(0xFFFFC107).copy(alpha = 0.95f))
                     .padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    Text("★ %.1f".format(g.rating), fontSize = 10.sp,
+                    Text(ratingStr, fontSize = 10.sp,
                         color = Color.Black, fontWeight = FontWeight.Bold)
                 }
             }
@@ -315,7 +321,10 @@ private fun DetailsDialog(
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Раздачи (${g.count})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onSearch) { Text("🔍 Найти свежие") }
+                        TextButton(
+                            onClick = onSearch,
+                            modifier = Modifier.tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp)
+                        ) { Text("🔍 Найти свежие") }
                     }
                     Spacer(Modifier.height(4.dp))
 

@@ -293,8 +293,16 @@ private fun ActorTile(actor: TmdbActor, modifier: Modifier = Modifier, onClick: 
             contentAlignment = Alignment.Center
         ) {
             if (url.isNotBlank()) {
+                val actCtx = LocalContext.current
+                val req = remember(url) {
+                    coil.request.ImageRequest.Builder(actCtx)
+                        .data(url)
+                        .size(160, 160)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = url,
+                    model = req,
                     contentDescription = actor.name,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop

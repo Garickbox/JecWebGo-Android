@@ -4,8 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -82,290 +81,289 @@ fun SettingsScreen(
                 showClose = false
             )
 
-            Column(
+            LazyColumn(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(6.dp)
             ) {
-                SettingSection("📀 База данных",
-                    trailing = if (dbCount > 0) "$dbCount · $dbLastUpdate" else "не загружена"
-                ) {
-                    Win95Button(
-                        onClick = {
-                            if (dbRefreshing) return@Win95Button
-                            dbRefreshing = true
-                            scope.launch {
-                                try {
-                                    val items = withContext(Dispatchers.IO) {
-                                        com.garickbox.jecwebgo.data.network.DataRepository.refresh(ctx)
-                                    }
-                                    dbCount = items.size
-                                    val age2 = withContext(Dispatchers.IO) { com.garickbox.jecwebgo.data.network.DataRepository.cacheAge(ctx) }
-                                    if (age2 < Long.MAX_VALUE / 2) {
-                                        dbLastUpdate = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
-                                            .format(java.util.Date(System.currentTimeMillis() - age2))
-                                    }
-                                    dbRefreshing = false
-                                    ctx.toast("Обновлено: ${items.size}")
-                                } catch (e: Exception) {
-                                    dbRefreshing = false
-                                    ctx.toast("Ошибка: ${e.message}")
-                                }
-                            }
-                        },
-                        enabled = !dbRefreshing,
-                        modifier = Modifier.fillMaxWidth().height(24.dp)
+                item(key = "sec_db") {
+                    SettingSection(
+                        "📀 База данных",
+                        trailing = if (dbCount > 0) "$dbCount · $dbLastUpdate" else "не загружена"
                     ) {
-                        Text(
-                            if (dbRefreshing) "⏳ Обновление..." else "🔄 Обновить",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
+                        Win95Button(
+                            onClick = {
+                                if (dbRefreshing) return@Win95Button
+                                dbRefreshing = true
+                                scope.launch {
+                                    try {
+                                        val items = withContext(Dispatchers.IO) {
+                                            com.garickbox.jecwebgo.data.network.DataRepository.refresh(ctx)
+                                        }
+                                        dbCount = items.size
+                                        val age2 = withContext(Dispatchers.IO) { com.garickbox.jecwebgo.data.network.DataRepository.cacheAge(ctx) }
+                                        if (age2 < Long.MAX_VALUE / 2) {
+                                            dbLastUpdate = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
+                                                .format(java.util.Date(System.currentTimeMillis() - age2))
+                                        }
+                                        dbRefreshing = false
+                                        ctx.toast("Обновлено: ${items.size}")
+                                    } catch (e: Exception) {
+                                        dbRefreshing = false
+                                        ctx.toast("Ошибка: ${e.message}")
+                                    }
+                                }
+                            },
+                            enabled = !dbRefreshing,
+                            modifier = Modifier.fillMaxWidth().height(26.dp)
+                        ) {
+                            Text(
+                                if (dbRefreshing) "⏳ Обновление..." else "🔄 Обновить",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                     }
                 }
 
-                SettingSection("⚙ Поведение") {
-                    SettingRow {
-                        Win95Checkbox(
+                item(key = "sec_behavior") {
+                    SettingSection("⚙ Поведение") {
+                        ToggleSettingRow(
                             checked = s.enable_bookmarks,
+                            label = "Закладки включены",
                             onToggle = { s = s.copy(enable_bookmarks = !s.enable_bookmarks) }
                         )
-                        Spacer(Modifier.width(6.dp))
-                        SettingLabel("Закладки включены")
-                    }
-                    SettingRow {
-                        Win95Checkbox(
+                        ToggleSettingRow(
                             checked = s.enable_play_log,
+                            label = "История просмотров включена",
                             onToggle = { s = s.copy(enable_play_log = !s.enable_play_log) }
                         )
-                        Spacer(Modifier.width(6.dp))
-                        SettingLabel("История просмотров включена")
-                    }
-                    SettingRow {
-                        Box(Modifier.width(140.dp)) {
-                            SettingLabel("Лимит истории поиска")
+                        SettingRow {
+                            Box(Modifier.width(140.dp)) {
+                                SettingLabel("Лимит истории поиска")
+                            }
+                            Win95TextField(
+                                value = historyLimitText,
+                                onValueChange = { v -> historyLimitText = v.filter { it.isDigit() }.take(4) },
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        Win95TextField(
-                            value = historyLimitText,
-                            onValueChange = { v -> historyLimitText = v.filter { it.isDigit() }.take(4) },
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    SettingRow {
-                        Box(Modifier.width(140.dp)) {
-                            SettingLabel("Лимит истории просмотров")
+                        SettingRow {
+                            Box(Modifier.width(140.dp)) {
+                                SettingLabel("Лимит истории просмотров")
+                            }
+                            Win95TextField(
+                                value = playLogLimitText,
+                                onValueChange = { v -> playLogLimitText = v.filter { it.isDigit() }.take(4) },
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        Win95TextField(
-                            value = playLogLimitText,
-                            onValueChange = { v -> playLogLimitText = v.filter { it.isDigit() }.take(4) },
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier.weight(1f)
-                        )
                     }
                 }
 
-                SettingSection("🎬 Воспроизведение") {
-                    SettingLabel("Аппаратное декодирование")
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        listOf(
-                            Triple("auto", "Auto", "HW→SW"),
-                            Triple("full", "Full", "HW+DR"),
-                            Triple("sw", "SW", "только SW")
-                        ).forEach { (id, label, hint) ->
-                            val selected = s.hw_mode == id
-                            Row(
-                                Modifier
-                                    .weight(1f)
-                                    .background(if (selected) Win95Colors.FaceDark else Win95Colors.Face)
-                                    .then(if (selected) Modifier.win95Bevel(raised = false, thickness = 2.dp) else Modifier.win95Bevel(raised = true, thickness = 2.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { s = s.copy(hw_mode = id) }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Win95Radio(selected = selected, onSelect = { s = s.copy(hw_mode = id) })
-                                Spacer(Modifier.width(4.dp))
-                                Column {
-                                    Text(
-                                        label,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = Win95Colors.Text
-                                    )
-                                    Text(
-                                        hint,
-                                        fontSize = 8.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = Win95Colors.TextDim
-                                    )
+                item(key = "sec_playback") {
+                    SettingSection("🎬 Воспроизведение") {
+                        SettingLabel("Аппаратное декодирование")
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            listOf(
+                                Triple("auto", "Auto", "HW→SW"),
+                                Triple("full", "Full", "HW+DR"),
+                                Triple("sw", "SW", "только SW")
+                            ).forEach { (id, label, hint) ->
+                                val selected = s.hw_mode == id
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .background(if (selected) Win95Colors.FaceDark else Win95Colors.Face)
+                                        .then(if (selected) Modifier.win95Bevel(raised = false, thickness = 2.dp) else Modifier.win95Bevel(raised = true, thickness = 2.dp))
+                                        .tvFocusable(
+                                            focusedBorderColor = Win95Colors.Navy,
+                                            cornerRadius = 0.dp,
+                                            borderWidth = 2.dp,
+                                            liteMode = true
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { s = s.copy(hw_mode = id) }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Win95Radio(selected = selected, onSelect = {}, focusable = false)
+                                    Spacer(Modifier.width(4.dp))
+                                    Column {
+                                        Text(
+                                            label,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = Win95Colors.Text
+                                        )
+                                        Text(
+                                            hint,
+                                            fontSize = 8.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = Win95Colors.TextDim
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                SettingSection("🔊 Авто-выбор дорожек") {
-                    SettingRow {
-                        Win95Checkbox(
+                item(key = "sec_tracks") {
+                    SettingSection("🔊 Авто-выбор дорожек") {
+                        ToggleSettingRow(
                             checked = s.auto_russian_audio,
+                            label = "Авто-русская аудиодорожка",
                             onToggle = { s = s.copy(auto_russian_audio = !s.auto_russian_audio) }
                         )
-                        Spacer(Modifier.width(6.dp))
-                        SettingLabel("Авто-русская аудиодорожка")
-                    }
-                    SettingRow {
-                        Win95Checkbox(
+                        ToggleSettingRow(
                             checked = s.auto_russian_subs,
+                            label = "Авто-русские субтитры",
                             onToggle = { s = s.copy(auto_russian_subs = !s.auto_russian_subs) }
                         )
-                        Spacer(Modifier.width(6.dp))
-                        SettingLabel("Авто-русские субтитры")
                     }
                 }
 
-                SettingSection("📺 Android TV") {
-                    SettingLabel("Режим интерфейса")
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        listOf(
-                            Triple("auto", "Auto", "по устройству"),
-                            Triple("tv", "ТВ", "боковая панель"),
-                            Triple("phone", "Телефон", "нижнее меню")
-                        ).forEach { (id, label, hint) ->
-                            val selected = s.tv_ui_mode == id
-                            Row(
-                                Modifier
-                                    .weight(1f)
-                                    .background(if (selected) Win95Colors.FaceDark else Win95Colors.Face)
-                                    .then(if (selected) Modifier.win95Bevel(raised = false, thickness = 2.dp) else Modifier.win95Bevel(raised = true, thickness = 2.dp))
-                                    .tvFocusable(
-                                        focusedBorderColor = Win95Colors.Navy,
-                                        cornerRadius = 0.dp,
-                                        borderWidth = 2.dp,
-                                        liteMode = true,
-                                        scaleOnFocus = 1f
-                                    )
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { s = s.copy(tv_ui_mode = id) }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Win95Radio(selected = selected, onSelect = { s = s.copy(tv_ui_mode = id) })
-                                Spacer(Modifier.width(4.dp))
-                                Column {
-                                    Text(
-                                        label,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = Win95Colors.Text
-                                    )
-                                    Text(
-                                        hint,
-                                        fontSize = 8.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = Win95Colors.TextDim
-                                    )
+                item(key = "sec_tv") {
+                    SettingSection("📺 Android TV") {
+                        SettingLabel("Режим интерфейса")
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            listOf(
+                                Triple("auto", "Auto", "по устройству"),
+                                Triple("tv", "ТВ", "боковая панель"),
+                                Triple("phone", "Телефон", "нижнее меню")
+                            ).forEach { (id, label, hint) ->
+                                val selected = s.tv_ui_mode == id
+                                Row(
+                                    Modifier
+                                        .weight(1f)
+                                        .background(if (selected) Win95Colors.FaceDark else Win95Colors.Face)
+                                        .then(if (selected) Modifier.win95Bevel(raised = false, thickness = 2.dp) else Modifier.win95Bevel(raised = true, thickness = 2.dp))
+                                        .tvFocusable(
+                                            focusedBorderColor = Win95Colors.Navy,
+                                            cornerRadius = 0.dp,
+                                            borderWidth = 2.dp,
+                                            liteMode = true
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { s = s.copy(tv_ui_mode = id) }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Win95Radio(selected = selected, onSelect = {}, focusable = false)
+                                    Spacer(Modifier.width(4.dp))
+                                    Column {
+                                        Text(
+                                            label,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = Win95Colors.Text
+                                        )
+                                        Text(
+                                            hint,
+                                            fontSize = 8.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = Win95Colors.TextDim
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    SettingRow {
-                        Box(Modifier.width(140.dp)) {
-                            SettingLabel("Отступ края (Overscan)")
-                        }
-                        Win95Button(
-                            onClick = { s = s.copy(tv_overscan_pct = (s.tv_overscan_pct - 1).coerceIn(0, 6)) },
-                            modifier = Modifier.width(34.dp).height(24.dp)
-                        ) { Text("-", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "${s.tv_overscan_pct}%",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = Win95Colors.Text
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Win95Button(
-                            onClick = { s = s.copy(tv_overscan_pct = (s.tv_overscan_pct + 1).coerceIn(0, 6)) },
-                            modifier = Modifier.width(34.dp).height(24.dp)
-                        ) { Text("+", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
-                    }
-                    SettingRow {
-                        Win95Checkbox(
-                            checked = s.tv_lite_mode,
-                            onToggle = { s = s.copy(tv_lite_mode = !s.tv_lite_mode) }
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        SettingLabel("Lite фокус (без анимаций на слабом ТВ)")
-                    }
-                    SettingRow {
-                        Win95Checkbox(
-                            checked = s.tv_instant_cast,
-                            onToggle = { s = s.copy(tv_instant_cast = !s.tv_instant_cast) }
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        SettingLabel("1-клик запуск на запомненный ТВ")
-                    }
-                    if (s.tv_cast_kind.isNotBlank() || s.tv_dlna_name.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
                         SettingRow {
+                            Box(Modifier.width(140.dp)) {
+                                SettingLabel("Отступ края (Overscan)")
+                            }
+                            Win95Button(
+                                onClick = { s = s.copy(tv_overscan_pct = (s.tv_overscan_pct - 1).coerceIn(0, 6)) },
+                                modifier = Modifier.width(34.dp).height(24.dp)
+                            ) { Text("-", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                "Запомнен ТВ: ${s.tv_dlna_name.ifBlank { s.tv_ip }} (${s.tv_cast_kind.uppercase()})",
-                                fontSize = 9.sp,
+                                "${s.tv_overscan_pct}%",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
-                                color = Win95Colors.Navy,
-                                modifier = Modifier.weight(1f)
+                                color = Win95Colors.Text
                             )
                             Spacer(Modifier.width(6.dp))
                             Win95Button(
-                                onClick = {
-                                    s = s.copy(tv_cast_kind = "", tv_dlna_control_url = "", tv_dlna_name = "")
-                                },
-                                modifier = Modifier.height(24.dp)
-                            ) {
-                                Text("Сбросить ТВ", fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                onClick = { s = s.copy(tv_overscan_pct = (s.tv_overscan_pct + 1).coerceIn(0, 6)) },
+                                modifier = Modifier.width(34.dp).height(24.dp)
+                            ) { Text("+", fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace) }
+                        }
+                        ToggleSettingRow(
+                            checked = s.tv_lite_mode,
+                            label = "Lite фокус (без анимаций на слабом ТВ)",
+                            onToggle = { s = s.copy(tv_lite_mode = !s.tv_lite_mode) }
+                        )
+                        ToggleSettingRow(
+                            checked = s.tv_instant_cast,
+                            label = "1-клик запуск на запомненный ТВ",
+                            onToggle = { s = s.copy(tv_instant_cast = !s.tv_instant_cast) }
+                        )
+                        if (s.tv_cast_kind.isNotBlank() || s.tv_dlna_name.isNotBlank()) {
+                            SettingRow {
+                                Text(
+                                    "Запомнен ТВ: ${s.tv_dlna_name.ifBlank { s.tv_ip }} (${s.tv_cast_kind.uppercase()})",
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Win95Colors.Navy,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Win95Button(
+                                    onClick = {
+                                        s = s.copy(tv_cast_kind = "", tv_dlna_control_url = "", tv_dlna_name = "")
+                                    },
+                                    modifier = Modifier.height(24.dp)
+                                ) {
+                                    Text("Сбросить ТВ", fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                                }
                             }
                         }
-                    }
-                    SettingRow {
-                        Box(Modifier.width(140.dp)) {
-                            SettingLabel("IP телевизора")
+                        SettingRow {
+                            Box(Modifier.width(140.dp)) {
+                                SettingLabel("IP телевизора")
+                            }
+                            Win95TextField(
+                                value = tvIpText,
+                                onValueChange = { tvIpText = it.trim().take(45) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        Win95TextField(
-                            value = tvIpText,
-                            onValueChange = { tvIpText = it.trim().take(45) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (!localIp.isNullOrBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Приёмник этого устройства: $localIp:8099 (TorrServer :8090)",
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = Win95Colors.Navy
-                        )
+                        if (!localIp.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Приёмник этого устройства: $localIp:8099 (TorrServer :8090)",
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Win95Colors.Navy
+                            )
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                item(key = "sec_bottom_pad") {
+                    Spacer(Modifier.height(6.dp))
+                }
             }
 
             // ═══ [OK] [Отмена] внизу окна (Q2=C) ═══
@@ -457,6 +455,35 @@ private fun SettingSection(
         content()
     }
     Spacer(Modifier.height(4.dp))
+}
+
+@Composable
+private fun ToggleSettingRow(
+    checked: Boolean,
+    label: String,
+    onToggle: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .tvFocusable(
+                focusedBorderColor = Win95Colors.Navy,
+                cornerRadius = 0.dp,
+                borderWidth = 2.dp,
+                liteMode = true
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggle
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Win95Checkbox(checked = checked, onToggle = onToggle, focusable = false)
+        Spacer(Modifier.width(6.dp))
+        SettingLabel(label)
+    }
 }
 
 @Composable

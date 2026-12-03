@@ -45,12 +45,12 @@ class TorrServerService : Service() {
         val configDb = java.io.File(filesDir, "config.db")
         val configAge = if (configDb.exists()) System.currentTimeMillis() - configDb.lastModified() else Long.MAX_VALUE
         val forceReapply = configAge > 24L * 60 * 60 * 1000
-        val alreadyApplied = prefs.getBoolean("settings_v1_done", false) && !forceReapply
+        val alreadyApplied = prefs.getBoolean("settings_v2_done", false) && !forceReapply
         android.util.Log.i(TAG, "settings check: configAge=${configAge}ms forceReapply=$forceReapply alreadyApplied=$alreadyApplied")
         if (!alreadyApplied) {
             scope.launch {
                 applySettings()
-                prefs.edit().putBoolean("settings_v1_done", true).apply()
+                prefs.edit().putBoolean("settings_v2_done", true).apply()
             }
         } else {
             android.util.Log.i(TAG, "settings already applied, skip (torrents preserved)")
@@ -63,17 +63,28 @@ class TorrServerService : Service() {
     private suspend fun applySettings() {
         val cacheFolder = java.io.File(filesDir, "torrents_cache").apply { mkdirs() }
         val realPath = cacheFolder.absolutePath
+        val freeBytes = cacheFolder.usableSpace
+        val lowMem = com.garickbox.jecwebgo.ui.common.TvSupport.isLowRam(this) ||
+            com.garickbox.jecwebgo.ui.common.TvSupport.isTvHardware(this) ||
+            freeBytes < 4L * 1024L * 1024L * 1024L
+        val cacheSizeBytes = if (lowMem) {
+            (freeBytes / 4L).coerceIn(64L * 1024L * 1024L, 256L * 1024L * 1024L)
+        } else {
+            2147483648L
+        }
+        val preloadPct = if (lowMem) 30 else 100
+        val connLimit = if (lowMem) 25 else 50
 
         val body = JSONObject().apply {
             put("action", "set")
             put("sets", JSONObject().apply {
-                put("CacheSize", 2147483648L)   // 2 GB RAM-кэш
-                put("PreloadCache", 100)
+                put("CacheSize", cacheSizeBytes)
+                put("PreloadCache", preloadPct)
                 put("ReaderReadAHead", 95)
                 put("UseDisk", true)
                 put("TorrentsSavePath", realPath)
                 put("RemoveCacheOnDrop", true)
-                put("ConnectionsLimit", 50)
+                put("ConnectionsLimit", connLimit)
                 put("TorrentDisconnectTimeout", 1800)
             })
         }.toString()
@@ -83,7 +94,7 @@ class TorrServerService : Service() {
             try {
                 val resp = HttpClient.postJson(url, body)
                 android.util.Log.i(TAG, "settings applied (attempt $attempt): ${resp.take(80)}")
-                android.util.Log.i(TAG, "settings: CacheSize=2GB DisconnectTimeout=1800 UseDisk=true Path=$realPath")
+                android.util.Log.i(TAG, "settings: CacheSize=${cacheSizeBytes / (1024 * 1024)}MB conn=$connLimit preload=$preloadPct Path=$realPath")
                 return
             } catch (e: Exception) {
                 android.util.Log.w(TAG, "settings attempt $attempt fail: ${e.message}")

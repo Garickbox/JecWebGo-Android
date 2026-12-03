@@ -31,6 +31,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.pager.HorizontalPager
@@ -119,16 +120,18 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         requestRuntimePermissions()
         setupPip()
-        // Warmup: фоновая загрузка tmdb_movies.json (~52 MB) пока юзер на Главной.
-        // Когда он зайдёт в Search — данные уже в TmdbCache (0 сек).
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val t0 = System.currentTimeMillis()
-                val data = TmdbCache.load(applicationContext)
-                val ms = System.currentTimeMillis() - t0
-                android.util.Log.d("JecWeb", "warmup: ${data?.movies?.size ?: 0} movies, ${data?.top_actors?.size ?: 0} actors in ${ms}ms")
-            } catch (e: Exception) {
-                android.util.Log.e("JecWeb", "warmup fail: ${e.message}")
+        // Warmup: фоновая загрузка tmdb_movies.json (~52 MB) только на устройствах с достаточной RAM
+        // (на 32-bit Android TV с 1 ГБ RAM парсинг 52 МБ JSON при старте вызывает фризы главной ленты).
+        if (!TvSupport.isTvHardware(this) && !TvSupport.isLowRam(this)) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val t0 = System.currentTimeMillis()
+                    val data = TmdbCache.load(applicationContext)
+                    val ms = System.currentTimeMillis() - t0
+                    android.util.Log.d("JecWeb", "warmup: ${data?.movies?.size ?: 0} movies, ${data?.top_actors?.size ?: 0} actors in ${ms}ms")
+                } catch (e: Exception) {
+                    android.util.Log.e("JecWeb", "warmup fail: ${e.message}")
+                }
             }
         }
         setContent {
@@ -283,9 +286,9 @@ class MainActivity : ComponentActivity() {
                         wic.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
                         wic.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                     } catch (_: Exception) {}
-                    // ФИКС: при выходе из player (subRoute="empty", page=0) Compose должен
-                    // пересчитать insets → иначе StatusBar/NavBar остаются под скрытыми systemBars.
-                    if (subRoute != "player") {
+                    // ФИКС для телефона: при выходе из player (subRoute="empty") пересчёт insets.
+                    // На TV не пересоздаём StatusBar на каждом переключении вкладок.
+                    if (!isTvUi && subRoute != "player") {
                         layoutReloadKey.intValue++
                         kotlinx.coroutines.delay(150)
                         layoutReloadKey.intValue++
@@ -327,6 +330,7 @@ class MainActivity : ComponentActivity() {
                             liteMode = tvLite,
                             onSelect = { item ->
                                 if (item.id in setOf("settings", "about")) {
+                                    if (inSubroute) nav.popBackStack("empty", inclusive = false)
                                     nav.navigate(item.id) { launchSingleTop = true }
                                 } else {
                                     val idx = tabs.indexOfFirst { it.route == item.id }
@@ -345,8 +349,10 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         HorizontalPager(
                             state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
-                            beyondViewportPageCount = 1,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusProperties { canFocus = !inSubroute },
+                            beyondViewportPageCount = if (isTvUi) 0 else 1,
                             userScrollEnabled = !isTvUi && !(subRoute == "player"
                                 && (playerRequest?.loading == true || playerRequest?.isPlaying == true))
                         ) { page ->
@@ -359,7 +365,9 @@ class MainActivity : ComponentActivity() {
                                             else pagerState.animateScrollToPage(1)
                                         }
                                     },
-                                    tvRefreshNonce = tvRefreshNonce
+                                    tvRefreshNonce = tvRefreshNonce,
+                                    isTv = isTvUi,
+                                    isLowRam = tvLite
                                 )
                                 1 -> SearchScreen(
                                     pendingQuery = pendingSearch,
