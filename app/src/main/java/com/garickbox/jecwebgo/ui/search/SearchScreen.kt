@@ -136,8 +136,9 @@ fun SearchScreen(
                 try {
                     val clean = com.garickbox.jecwebgo.util.TitleUtil.cleanTitle(item.title)
                     val yr = Regex("""\b(19|20)\d{2}\b""").find(item.title)?.value ?: ""
-                    val data = com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)
-                    val localMatch = data?.find(clean, item.title)
+                    com.garickbox.jecwebgo.data.network.TmdbCache.load(ctx)
+                    val localMatch = com.garickbox.jecwebgo.data.network.TmdbCache.findByTitle(item.title)
+                        ?: com.garickbox.jecwebgo.data.network.TmdbCache.findByTitle(clean)
                     if (localMatch != null) {
                         poster = com.garickbox.jecwebgo.data.network.TmdbRepository.posterUrl(localMatch)
                         desc = localMatch.overview
