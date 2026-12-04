@@ -212,8 +212,13 @@ private fun PlayerScreenImpl(
             )
         }
     }
-    val libVLC = remember(hwMode, isLowRam) {
-        val netCacheMs = if (isLowRam) 5500 else 8000
+    val libVLC = remember(hwMode, isLowRam, isTv) {
+        val netCacheMs = when {
+            isTv && isLowRam -> 30000
+            isTv -> 35000
+            isLowRam -> 10000
+            else -> 15000
+        }
         val args = arrayListOf(
             "--audio-time-stretch",
             "--network-caching=$netCacheMs",
@@ -515,8 +520,8 @@ private fun PlayerScreenImpl(
                             android.util.Log.d("JecWeb", "preload next серия: idx=${nxt.id} за ${(duration - t) / 1000}s до конца")
                             scope.launch {
                                 try {
-                                    TorrentRepository.preloadFile(hash, nxt.id, 30, 2)
-                                    android.util.Log.d("JecWeb", "preload done: idx=${nxt.id} (30MB)")
+                                    TorrentRepository.preloadFile(hash, nxt.id, 40, 2)
+                                    android.util.Log.d("JecWeb", "preload done: idx=${nxt.id} (40MB)")
                                 } catch (e: Exception) {
                                     android.util.Log.e("JecWeb", "preload err: ${e.message}")
                                 }
@@ -712,8 +717,13 @@ private fun PlayerScreenImpl(
         val isLocal = currentUrl.startsWith("content://") || currentUrl.startsWith("file://")
         val isAvi = currentFileName.endsWith(".avi", ignoreCase = true)
         val autoRusSubsInit = runCatching { SettingsStore.load(context).auto_russian_subs }.getOrDefault(false)
-        val netCacheMs = if (isLowRam) 5500 else 8000
-        android.util.Log.d("JecWeb", "PlayerScreen play local=$isLocal file=$currentFileName hw=$hwMode isAvi=$isAvi autoSubs=$autoRusSubsInit url=$currentUrl")
+        val netCacheMs = when {
+            isTv && isLowRam -> 30000
+            isTv -> 35000
+            isLowRam -> 10000
+            else -> 15000
+        }
+        android.util.Log.d("JecWeb", "PlayerScreen play local=$isLocal file=$currentFileName hw=$hwMode isAvi=$isAvi netCache=${netCacheMs}ms autoSubs=$autoRusSubsInit url=$currentUrl")
         val media: Media = if (isLocal) {
             val uri = Uri.parse(currentUrl)
             val pfd = if (uri.scheme == "content") {
@@ -754,7 +764,7 @@ private fun PlayerScreenImpl(
                 if (isAvi) {
                     setHWDecoderEnabled(false, false)
                     addOption(":avcodec-hw=disabled")
-                    addOption(":network-caching=14000")
+                    addOption(":network-caching=${if (isTv) maxOf(netCacheMs, 35000) else 20000}")
                     addOption(":demux=avformat")
                     addOption(":no-seektable")
                 } else {
@@ -793,7 +803,8 @@ private fun PlayerScreenImpl(
         if (hash.isNotBlank() || localKey.isNotBlank()) {
             scope.launch {
                 var waited = 0
-                while (waited < 15000 && (!firstFrameReady || duration <= 0L)) {
+                val resumeWaitLimit = if (isTv) 45000 else 20000
+                while (waited < resumeWaitLimit && (!firstFrameReady || duration <= 0L)) {
                     delay(300)
                     waited += 300
                 }
@@ -860,18 +871,19 @@ private fun PlayerScreenImpl(
     LaunchedEffect(firstFrameReady, currentUrl, hwMode) {
         if (!firstFrameReady) {
             if (hwMode != "sw") {
-                delay(30000)
+                val hwStuckWait = if (isTv) 48000L else 30000L
+                delay(hwStuckWait)
                 if (!firstFrameReady && isPlaying) {
-                    android.util.Log.w("JecWeb", "VLC first frame stuck 30s while playing in $hwMode -> fallback")
+                    android.util.Log.w("JecWeb", "VLC first frame stuck ${hwStuckWait / 1000}s while playing in $hwMode -> fallback")
                     onError()
                     return@LaunchedEffect
                 }
-                delay(60000)
+                delay(if (isTv) 72000L else 60000L)
             } else {
-                delay(90000)
+                delay(if (isTv) 120000L else 90000L)
             }
             if (!firstFrameReady) {
-                android.util.Log.e("JecWeb", "VLC first frame timeout 90s, back")
+                android.util.Log.e("JecWeb", "VLC first frame timeout, back")
                 onBack()
             }
         }

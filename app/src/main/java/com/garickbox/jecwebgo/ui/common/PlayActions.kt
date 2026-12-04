@@ -119,13 +119,13 @@ object PlayActions {
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Прогрев торрента...")
             bgScope.launch {
                 try {
-                    TorrentRepository.preloadFile(hash, idx, 15, 3)
-                    android.util.Log.d("JecWeb", "preloadFile done: hash=${hash.take(8)} idx=$idx")
+                    TorrentRepository.preloadFile(hash, idx, 35, 4)
+                    android.util.Log.d("JecWeb", "preloadFile done: hash=${hash.take(8)} idx=$idx (35MB)")
                 } catch (e: Exception) {
                     android.util.Log.e("JecWeb", "preloadFile fail: ${e.message}")
                 }
             }
-            TorrentRepository.waitReadyWarm(hash, idx, 3000L)
+            TorrentRepository.waitReadyWarm(hash, idx, 4500L)
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Запускаем VLC...")
             openVlc(ctx, hash, idx, title, magnet, fname)
         }
