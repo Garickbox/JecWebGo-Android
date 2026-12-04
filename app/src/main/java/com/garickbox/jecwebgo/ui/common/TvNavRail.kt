@@ -8,12 +8,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,8 +62,8 @@ data class TvNavItem(
 )
 
 private val TopBarScrim = Brush.verticalGradient(
-    0.0f to Color(0xEC07080D),
-    0.55f to Color(0x8807080D),
+    0.0f to Color(0xEB07080D),
+    0.65f to Color(0x9A07080D),
     1.0f to Color.Transparent
 )
 
@@ -118,7 +117,6 @@ fun TvTopBar(
             }
             .padding(horizontal = 24.dp, vertical = 10.dp)
     ) {
-        // Левый мягкий бренд-бейдж (ALPAC dot + wordmark)
         Row(
             modifier = Modifier.align(Alignment.CenterStart),
             verticalAlignment = Alignment.CenterVertically,
@@ -141,29 +139,38 @@ fun TvTopBar(
             )
         }
 
-        // Центральная плавающая стеклянная капсула вкладок (белая активная пилюля как в ALPAC)
         Surface(
             modifier = Modifier.align(Alignment.Center),
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xBC10121C),
+            color = Color(0xCC10121C),
             border = BorderStroke(1.dp, TvCinema.BorderSubtle)
         ) {
             Row(
                 modifier = Modifier.padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items.forEach { item ->
                     val selected = item.id == selectedId
-                    val pillBg = if (selected) Color.White else Color.Transparent
-                    val pillText = if (selected) Color(0xFF0B0D14) else Color(0xFFC2C7D6)
+                    var tabFocused by remember { mutableStateOf(false) }
+                    val pillBg = when {
+                        selected -> Color.White
+                        tabFocused -> TvCinema.SurfaceRaised
+                        else -> Color.Transparent
+                    }
+                    val pillText = when {
+                        selected -> Color(0xFF0B0D14)
+                        tabFocused -> Color.White
+                        else -> Color(0xFFC2C7D6)
+                    }
                     Row(
                         modifier = Modifier
                             .height(34.dp)
+                            .onFocusChanged { tabFocused = it.hasFocus }
                             .tvFocusable(
-                                focusedBorderColor = if (selected) Color.White else TvCinema.Accent,
+                                focusedBorderColor = if (selected) TvCinema.Accent else Color.White,
                                 cornerRadius = 20.dp,
-                                borderWidth = 2.dp,
+                                borderWidth = 3.dp,
                                 scaleOnFocus = 1.04f
                             )
                             .clip(RoundedCornerShape(20.dp))
@@ -186,7 +193,7 @@ fun TvTopBar(
                             text = item.label,
                             color = pillText,
                             fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            fontWeight = if (selected || tabFocused) FontWeight.Bold else FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -195,7 +202,6 @@ fun TvTopBar(
             }
         }
 
-        // Правый блок: лаконичный статус + круговые стеклянные действия
         Row(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
@@ -216,7 +222,7 @@ fun TvTopBar(
                     .then(
                         if (clickableRestart) {
                             Modifier
-                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.dp)
+                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.5.dp)
                                 .background(Color(0xCC2C1519))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -252,9 +258,9 @@ fun TvTopBar(
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
                     .clip(CircleShape)
-                    .background(Color(0xB8141824))
+                    .background(Color(0xCC141824))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -265,7 +271,7 @@ fun TvTopBar(
                 Icon(
                     imageVector = Icons.Filled.Refresh,
                     contentDescription = "Обновить",
-                    tint = Color(0xFFE0E4F0),
+                    tint = Color.White,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -274,9 +280,9 @@ fun TvTopBar(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
                         .clip(CircleShape)
-                        .background(if (settingsSelected) Color.White else Color(0xB8141824))
+                        .background(if (settingsSelected) Color.White else Color(0xCC141824))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -287,7 +293,7 @@ fun TvTopBar(
                     Icon(
                         imageVector = Icons.Filled.Settings,
                         contentDescription = "Настройки",
-                        tint = if (settingsSelected) Color(0xFF0B0D14) else Color(0xFFE0E4F0),
+                        tint = if (settingsSelected) Color(0xFF0B0D14) else Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -58,6 +59,7 @@ import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.util.toast
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -86,8 +88,19 @@ fun SearchScreen(
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var showAi by remember { mutableStateOf(false) }
+    var showTvInputDialog by remember { mutableStateOf(false) }
     var historyList by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var historyNonce by remember { mutableIntStateOf(0) }
+    val localSearchFocus = remember { FocusRequester() }
+    val searchAnchorFocus = contentFocusRequester ?: localSearchFocus
+    val tvInputFieldFocus = remember { FocusRequester() }
+
+    LaunchedEffect(isTv, resetKey) {
+        if (isTv) {
+            delay(80)
+            runCatching { searchAnchorFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(isTv, s.loading, historyNonce) {
         if (isTv && !s.loading) {
@@ -185,58 +198,104 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
-                    value = s.query,
-                    onValueChange = vm::onQuery,
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(if (contentFocusRequester != null) Modifier.focusRequester(contentFocusRequester) else Modifier)
-                        .onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                                focusManager.moveFocus(FocusDirection.Down)
-                                true
-                            } else false
-                        },
-                    placeholder = {
-                        Text(
-                            "Поиск фильмов, сериалов, озвучек…",
-                            color = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant
+                if (isTv) {
+                    // На ТВ — чистая D-pad кнопка вместо ловушки OutlinedTextField:
+                    // Влево/Вправо/Вверх/Вниз никогда не застревают в курсоре, OK открывает ввод текста.
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .focusRequester(searchAnchorFocus)
+                            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 16.dp, borderWidth = 3.dp, liteMode = isLowRam)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(TvCinema.SurfaceRaised)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { showTvInputDialog = true }
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = "Поиск",
+                            tint = TvCinema.Accent,
+                            modifier = Modifier.size(20.dp)
                         )
-                    },
-                    singleLine = true,
-                    colors = if (isTv) OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = TvCinema.SurfaceRaised,
-                        unfocusedContainerColor = TvCinema.Surface,
-                        focusedBorderColor = TvCinema.Accent,
-                        unfocusedBorderColor = TvCinema.BorderSubtle,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = TvCinema.Text,
-                        cursorColor = TvCinema.Accent
-                    ) else OutlinedTextFieldDefaults.colors(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { vm.search(); keyboard?.hide() }),
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { vm.search(); keyboard?.hide() },
-                            modifier = Modifier.tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                        Text(
+                            text = if (s.query.isBlank()) "Поиск фильмов, сериалов, озвучек…" else s.query,
+                            color = if (s.query.isBlank()) TvCinema.Muted else Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = if (s.query.isBlank()) FontWeight.Medium else FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(TvCinema.AccentSoft)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Icon(
-                                Icons.Filled.Search,
-                                "search",
-                                tint = if (isTv) TvCinema.Text else MaterialTheme.colorScheme.onSurface
+                            Text(
+                                "OK — ввести",
+                                color = Color(0xFFD8CCFF),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                    },
-                    shape = RoundedCornerShape(16.dp)
-                )
+                    }
+
+                    if (s.query.isNotBlank() || s.items.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .height(52.dp)
+                                .tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0x33E53935))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { vm.reset() }
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("✕ Сброс", color = Color(0xFFFFC4C4), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = s.query,
+                        onValueChange = vm::onQuery,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                                    focusManager.moveFocus(FocusDirection.Down)
+                                    true
+                                } else false
+                            },
+                        placeholder = { Text("Поиск фильмов, сериалов, озвучек…") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { vm.search(); keyboard?.hide() }),
+                        trailingIcon = {
+                            IconButton(onClick = { vm.search(); keyboard?.hide() }) {
+                                Icon(Icons.Filled.Search, "search")
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                }
 
                 if (isTv && voiceAvailable) {
                     Box(
                         modifier = Modifier
                             .height(52.dp)
-                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(TvCinema.Surface)
+                            .background(TvCinema.SurfaceRaised)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -260,7 +319,7 @@ fun SearchScreen(
                     Box(
                         modifier = Modifier
                             .height(52.dp)
-                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                             .clip(RoundedCornerShape(16.dp))
                             .background(TvCinema.AccentSoft)
                             .clickable(
@@ -285,10 +344,10 @@ fun SearchScreen(
                     items(historyList, key = { "hist_${it.query}" }) { h ->
                         Box(
                             modifier = Modifier
-                                .height(32.dp)
-                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.dp, liteMode = isLowRam)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(TvCinema.Surface)
+                                .height(34.dp)
+                                .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 17.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                .clip(RoundedCornerShape(17.dp))
+                                .background(TvCinema.SurfaceRaised)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -299,15 +358,15 @@ fun SearchScreen(
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("🕒 ${h.query}", color = TvCinema.Text, fontSize = 12.sp, maxLines = 1)
+                            Text("🕒 ${h.query}", color = TvCinema.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                         }
                     }
                     item(key = "hist_clear") {
                         Box(
                             modifier = Modifier
-                                .height(32.dp)
-                                .tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 16.dp, borderWidth = 2.dp, liteMode = isLowRam)
-                                .clip(RoundedCornerShape(16.dp))
+                                .height(34.dp)
+                                .tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 17.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                .clip(RoundedCornerShape(17.dp))
                                 .background(Color(0x33E53935))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -321,7 +380,7 @@ fun SearchScreen(
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("🗑 Очистить", color = Color(0xFFFFB4B4), fontSize = 11.sp, maxLines = 1)
+                            Text("🗑 Очистить", color = Color(0xFFFFB4B4), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -339,11 +398,12 @@ fun SearchScreen(
                         color = MaterialTheme.colorScheme.error
                     )
                     s.items.isEmpty() && s.query.isNotBlank() -> Text(
-                        "Ничего не найдено",
+                        "Ничего не найдено по запросу «${s.query}»",
                         modifier = Modifier.padding(12.dp),
                         color = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurface
                     )
                     s.query.isBlank() && s.items.isEmpty() -> GenreGrid(
+                        isTv = isTv,
                         isLowRam = isLowRam || isTv,
                         onGenreClick = { g ->
                             sheetReq = SheetReq(g.name, g.emoji) {
@@ -403,6 +463,84 @@ fun SearchScreen(
                     .padding(16.dp)
                     .tvFocusable(cornerRadius = 16.dp)
             ) { Text("🤖", fontSize = 20.sp) }
+        }
+
+        if (showTvInputDialog) {
+            var draft by remember(showTvInputDialog) { mutableStateOf(s.query) }
+            LaunchedEffect(Unit) {
+                delay(100)
+                runCatching { tvInputFieldFocus.requestFocus() }
+                keyboard?.show()
+            }
+            AlertDialog(
+                onDismissRequest = {
+                    keyboard?.hide()
+                    showTvInputDialog = false
+                },
+                containerColor = TvCinema.Surface,
+                titleContentColor = Color.White,
+                textContentColor = TvCinema.Text,
+                title = { Text("🔍 Поиск на ТВ", fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(tvInputFieldFocus),
+                        placeholder = { Text("Введите название фильма или сериала", color = TvCinema.Muted) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = TvCinema.SurfaceRaised,
+                            unfocusedContainerColor = TvCinema.BgElev,
+                            focusedBorderColor = TvCinema.Accent,
+                            unfocusedBorderColor = TvCinema.BorderSubtle,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = TvCinema.Text,
+                            cursorColor = TvCinema.Accent
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            keyboard?.hide()
+                            showTvInputDialog = false
+                            vm.onQuery(draft.trim())
+                            if (draft.isNotBlank()) vm.search()
+                        }),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            keyboard?.hide()
+                            showTvInputDialog = false
+                            vm.onQuery(draft.trim())
+                            if (draft.isNotBlank()) vm.search()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = TvCinema.Accent),
+                        modifier = Modifier.tvFocusable(focusedBorderColor = Color.White, cornerRadius = 10.dp, liteMode = isLowRam)
+                    ) { Text("Найти", fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (draft.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { draft = "" },
+                                modifier = Modifier.tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, liteMode = isLowRam),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                            ) { Text("Очистить") }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                keyboard?.hide()
+                                showTvInputDialog = false
+                            },
+                            modifier = Modifier.tvFocusable(focusedBorderColor = Color.White, cornerRadius = 10.dp, liteMode = isLowRam),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                        ) { Text("Отмена") }
+                    }
+                }
+            )
         }
 
         if (showAi) AiSheet(
@@ -499,7 +637,7 @@ fun SearchCard(
                     Box(
                         modifier = Modifier
                             .height(40.dp)
-                            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
+                            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
                             .clickable(
@@ -513,7 +651,7 @@ fun SearchCard(
                     Box(
                         modifier = Modifier
                             .size(40.dp)
-                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 20.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 20.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                             .clip(CircleShape)
                             .background(Color(0x20FFFFFF))
                             .clickable(

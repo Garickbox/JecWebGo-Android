@@ -130,9 +130,9 @@ object TvCinema {
 }
 
 /**
- * Быстрый TV-фокус в стиле ALPAC:
- * - в liteMode / 1ГБ ТВ: 0 рекомпозиций, мгновенная рамка без анимации;
- * - на обычных ТВ: плавный мягкий scale (130ms) + точная рамка.
+ * Быстрый TV-фокус в стиле ALPAC v2:
+ * - виден с дивана на любом фоне (подсветка + толстая рамка + белый внешний контур);
+ * - в liteMode / 1ГБ ТВ: 0 рекомпозиций, мгновенная отрисовка без анимации.
  */
 @Composable
 fun Modifier.tvFocusable(
@@ -170,6 +170,15 @@ fun Modifier.tvFocusable(
                 val half = strokePx / 2f
                 val r = (cornerRadius.toPx() - half).coerceAtLeast(0f)
                 drawRoundRect(
+                    color = focusedBorderColor.copy(alpha = 0.14f),
+                    topLeft = Offset(half, half),
+                    size = Size(
+                        (size.width - strokePx).coerceAtLeast(0f),
+                        (size.height - strokePx).coerceAtLeast(0f)
+                    ),
+                    cornerRadius = CornerRadius(r, r)
+                )
+                drawRoundRect(
                     color = focusedBorderColor,
                     topLeft = Offset(half, half),
                     size = Size(
@@ -179,6 +188,21 @@ fun Modifier.tvFocusable(
                     cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = strokePx)
                 )
+                if (focusedBorderColor != Color.White) {
+                    val rimPx = 1.2.dp.toPx()
+                    val rimHalf = rimPx / 2f
+                    val rimR = (cornerRadius.toPx() - rimHalf).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.78f),
+                        topLeft = Offset(rimHalf, rimHalf),
+                        size = Size(
+                            (size.width - rimPx).coerceAtLeast(0f),
+                            (size.height - rimPx).coerceAtLeast(0f)
+                        ),
+                        cornerRadius = CornerRadius(rimR, rimR),
+                        style = Stroke(width = rimPx)
+                    )
+                }
             }
         }
 }

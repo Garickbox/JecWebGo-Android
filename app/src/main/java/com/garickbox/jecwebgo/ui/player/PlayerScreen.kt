@@ -26,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -51,6 +52,7 @@ import com.garickbox.jecwebgo.data.store.PlayLogStore
 import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.domain.TorrentRepository
+import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.TvSupport
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.util.TitleUtil
@@ -63,6 +65,7 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
+import kotlin.math.abs
 
 @Composable
 fun PlayerScreen(
@@ -198,6 +201,8 @@ private fun PlayerScreenImpl(
     var seekStreakCount by remember { mutableIntStateOf(0) }
     var seekStreakDir by remember { mutableIntStateOf(0) }
     var lastSeekMs by remember { mutableLongStateOf(0L) }
+    var pendingRemoteSeekTarget by remember { mutableStateOf<Long?>(null) }
+    var pendingRemoteSeekNonce by remember { mutableIntStateOf(0) }
 
     val vlcView = remember {
         VLCVideoLayout(context).apply {
@@ -208,15 +213,16 @@ private fun PlayerScreenImpl(
         }
     }
     val libVLC = remember(hwMode, isLowRam) {
-        LibVLC(context, arrayListOf(
+        val netCacheMs = if (isLowRam) 5500 else 8000
+        val args = arrayListOf(
             "--audio-time-stretch",
-            "--audio-resampler=soxr",
-            "--pitch-shift",
-            if (isLowRam) "--network-caching=10000" else "--network-caching=15000",
-            "--http-reconnect",
-            "--drop-late-frames",
-            "--skip-frames"
-        ))
+            "--network-caching=$netCacheMs",
+            "--http-reconnect"
+        )
+        if (hwMode == "sw") {
+            args.add("--avcodec-fast")
+        }
+        LibVLC(context, args)
     }
     val mediaPlayer = remember(libVLC) { MediaPlayer(libVLC) }
 
@@ -338,6 +344,15 @@ private fun PlayerScreenImpl(
         }
     }
 
+    LaunchedEffect(pendingRemoteSeekNonce) {
+        if (pendingRemoteSeekNonce <= 0) return@LaunchedEffect
+        delay(380L)
+        val target = pendingRemoteSeekTarget ?: return@LaunchedEffect
+        pendingRemoteSeekTarget = null
+        mediaPlayer.time = target
+        position = target
+    }
+
     DisposableEffect(Unit) {
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -432,6 +447,7 @@ private fun PlayerScreenImpl(
                 MediaPlayer.Event.Playing -> {
                     isPlaying = true
                     vlcErrorCount = 0
+                    bufferingPct = 0
                     PendingPlayer.setPlaying(true)
                     activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     android.util.Log.d("JecWeb", "VLC Playing")
@@ -481,17 +497,22 @@ private fun PlayerScreenImpl(
                     }
                 }
                 MediaPlayer.Event.TimeChanged -> {
-                    position = event.timeChanged
-                    if (event.timeChanged > 100 && !firstFrameReady) {
+                    val t = event.timeChanged
+                    if (t > 100 && !firstFrameReady) {
                         firstFrameReady = true
-                        android.util.Log.d("JecWeb", "VLC firstFrameReady at ${event.timeChanged}ms")
+                        android.util.Log.d("JecWeb", "VLC firstFrameReady at ${t}ms")
                     }
-                    if (duration > 0 && position > 0 && seriesList.size > 1 && (duration - position) in 1..300000L) {
+                    if (bufferingPct != 0) bufferingPct = 0
+                    val nearEnd = duration > 0L && duration - t <= 35_000L
+                    if (controlsVisible || nearEnd || abs(t - position) >= 950L || t < position) {
+                        position = t
+                    }
+                    if (duration > 0 && t > 0 && seriesList.size > 1 && (duration - t) in 1..300000L) {
                         val curI = seriesList.indexOfFirst { it.id == currentIdx }
                         val nxt = seriesList.getOrNull(curI + 1)
                         if (nxt != null && preloadedNextFor != nxt.id.toLong()) {
                             preloadedNextFor = nxt.id.toLong()
-                            android.util.Log.d("JecWeb", "preload next серия: idx=${nxt.id} за ${(duration - position) / 1000}s до конца")
+                            android.util.Log.d("JecWeb", "preload next серия: idx=${nxt.id} за ${(duration - t) / 1000}s до конца")
                             scope.launch {
                                 try {
                                     TorrentRepository.preloadFile(hash, nxt.id, 30, 2)
@@ -505,8 +526,9 @@ private fun PlayerScreenImpl(
                 }
                 MediaPlayer.Event.LengthChanged -> duration = event.lengthChanged
                 MediaPlayer.Event.Buffering -> {
-                    bufferingPct = event.buffering.toInt()
-                    if (bufferingPct % 10 == 0) android.util.Log.d("JecWeb", "VLC buffering $bufferingPct%")
+                    val pct = event.buffering.toInt().coerceIn(0, 100)
+                    bufferingPct = if (pct >= 100) 0 else pct
+                    if (pct % 10 == 0) android.util.Log.d("JecWeb", "VLC buffering $pct%")
                 }
                 MediaPlayer.Event.EncounteredError -> {
                     vlcErrorCount++
@@ -667,6 +689,7 @@ private fun PlayerScreenImpl(
     }
 
     LaunchedEffect(currentUrl, reloadKey) {
+        pendingRemoteSeekTarget = null
         if (isSeriesTransition) {
             android.util.Log.d("JecWeb", "series transition — БЕЗ stop/firstFrameReady сброса")
             isSeriesTransition = false
@@ -689,6 +712,7 @@ private fun PlayerScreenImpl(
         val isLocal = currentUrl.startsWith("content://") || currentUrl.startsWith("file://")
         val isAvi = currentFileName.endsWith(".avi", ignoreCase = true)
         val autoRusSubsInit = runCatching { SettingsStore.load(context).auto_russian_subs }.getOrDefault(false)
+        val netCacheMs = if (isLowRam) 5500 else 8000
         android.util.Log.d("JecWeb", "PlayerScreen play local=$isLocal file=$currentFileName hw=$hwMode isAvi=$isAvi autoSubs=$autoRusSubsInit url=$currentUrl")
         val media: Media = if (isLocal) {
             val uri = Uri.parse(currentUrl)
@@ -713,7 +737,7 @@ private fun PlayerScreenImpl(
                     addOption(":no-sub-autodetect-file")
                 }
                 if (spuTextScale != 1.0f) addOption(":sub-text-scale=$spuTextScale")
-                addOption(":file-caching=15000")
+                addOption(":file-caching=5000")
                 addOption(":start-time=0")
                 if (isAvi) {
                     addOption(":demux=avformat")
@@ -730,24 +754,19 @@ private fun PlayerScreenImpl(
                 if (isAvi) {
                     setHWDecoderEnabled(false, false)
                     addOption(":avcodec-hw=disabled")
+                    addOption(":network-caching=14000")
+                    addOption(":demux=avformat")
+                    addOption(":no-seektable")
                 } else {
                     when (hwMode) {
                         "full" -> setHWDecoderEnabled(true, true)
                         "auto" -> setHWDecoderEnabled(true, false)
                         "sw" -> setHWDecoderEnabled(false, false)
                     }
+                    addOption(":network-caching=$netCacheMs")
                 }
-                if (isAvi) {
-                    addOption(":network-caching=20000")
-                    addOption(":demux=avformat")
-                    addOption(":no-seektable")
-                } else {
-                    addOption(if (isLowRam) ":network-caching=10000" else ":network-caching=15000")
-                }
-                addOption(":file-caching=15000")
+                addOption(":file-caching=5000")
                 addOption(":start-time=0")
-                addOption(":clock-jitter=0")
-                addOption(":clock-synchro=0")
             }
         }
         mediaPlayer.media = media
@@ -1017,11 +1036,11 @@ private fun PlayerScreenImpl(
             else -> 10
         }
         val deltaMs = dir * stepSec * 1000L
-        val cur = mediaPlayer.time.coerceAtLeast(0L)
-        val maxDur = if (duration > 0L) duration else Long.MAX_VALUE
+        val cur = (pendingRemoteSeekTarget ?: mediaPlayer.time).coerceAtLeast(0L)
+        val maxDur = if (duration > 0L) (duration - 1500L).coerceAtLeast(0L) else Long.MAX_VALUE
         val target = (cur + deltaMs).coerceIn(0L, maxDur)
-        mediaPlayer.time = target
-        position = target
+        pendingRemoteSeekTarget = target
+        pendingRemoteSeekNonce++
         val arrow = if (dir < 0) "⏪ -${stepSec}с" else "⏩ +${stepSec}с"
         val durSuffix = if (duration > 0L) " / ${formatTime(duration)}" else ""
         showRemoteOsd("$arrow · ${formatTime(target)}$durSuffix")
@@ -1154,6 +1173,27 @@ private fun PlayerScreenImpl(
 
             GestureHintOverlay(visible = gestureVisible, hint = gestureHint)
 
+            if (firstFrameReady && bufferingPct in 1..99) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(
+                            top = overscanPad + (if (controlsVisible) 66.dp else 18.dp),
+                            end = overscanPad + 22.dp
+                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(TvCinema.PanelGlass)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "⏳ Буферизация $bufferingPct%",
+                        color = TvCinema.Gold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             if (controlsVisible) {
                 PlayerControlsOverlay(
                     currentTitle = currentTitle,
@@ -1172,6 +1212,7 @@ private fun PlayerScreenImpl(
                     vlcView = vlcView,
                     isTv = isTv,
                     overscanPad = overscanPad,
+                    onScrubActivity = { keyActivityNonce++ },
                     onBack = { exitPlayer() },
                     onPlaybackRateChange = { playbackRate = it },
                     onOpenSpeedMenu = { speedMenuSheet = true },

@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -19,8 +20,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,11 +34,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +72,7 @@ import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.ui.player.PendingPlayer
+import com.garickbox.jecwebgo.util.Helpers
 import com.garickbox.jecwebgo.util.MagnetUtil
 import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
@@ -159,7 +170,11 @@ fun HomeScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val localContentFocus = remember { FocusRequester() }
-    val firstPosterFocus = contentFocusRequester ?: localContentFocus
+    val topDownFocusTarget = contentFocusRequester ?: localContentFocus
+    val shelfFirstFocus = remember { FocusRequester() }
+    val catalogFirstCardFocus = remember { FocusRequester() }
+    val shelvesListState = rememberLazyListState()
+    val catalogGridState = rememberLazyGridState()
     var didAutoFocusTv by remember { mutableStateOf(false) }
 
     var viewCatalogGrid by remember { mutableStateOf(false) }
@@ -357,7 +372,7 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(isTv, s.loading, cinemaShelves.isNotEmpty(), viewCatalogGrid) {
+    LaunchedEffect(isTv, s.loading, cinemaShelves.isNotEmpty()) {
         if (isTv && !s.loading && s.items.isNotEmpty()) {
             if (focusedGroup == null) {
                 focusedGroup = cinemaShelves.firstOrNull()?.items?.firstOrNull() ?: s.items.firstOrNull()
@@ -365,8 +380,16 @@ fun HomeScreen(
             if (!didAutoFocusTv) {
                 didAutoFocusTv = true
                 delay(90)
-                runCatching { firstPosterFocus.requestFocus() }
+                runCatching { topDownFocusTarget.requestFocus() }
             }
+        }
+    }
+
+    // При переключении между полками и каталогом — всегда возвращаем фокус на верхнюю активную строку
+    LaunchedEffect(viewCatalogGrid, isTv) {
+        if (isTv && !s.loading && s.items.isNotEmpty() && didAutoFocusTv) {
+            delay(80)
+            runCatching { topDownFocusTarget.requestFocus() }
         }
     }
 
@@ -406,18 +429,18 @@ fun HomeScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = TvCinema.Accent),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
-                                .focusRequester(firstPosterFocus)
+                                .focusRequester(topDownFocusTarget)
                                 .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 14.dp, liteMode = isLowRam)
                         ) { Text("Загрузить каталог", fontWeight = FontWeight.Bold) }
                     }
                 }
                 viewCatalogGrid -> {
-                    // Полный каталог 5 колонок в мягкой палитре ALPAC
                     Column(
                         Modifier
                             .fillMaxSize()
                             .padding(top = 64.dp)
                     ) {
+                        val hasGridItems = displayGridItems.isNotEmpty()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -428,8 +451,10 @@ fun HomeScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .height(34.dp)
-                                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, liteMode = isLowRam)
+                                    .height(36.dp)
+                                    .focusRequester(topDownFocusTarget)
+                                    .then(if (hasGridItems) Modifier.focusProperties { down = catalogFirstCardFocus } else Modifier)
+                                    .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 18.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(TvCinema.SurfaceRaised)
                                     .clickable(
@@ -442,23 +467,32 @@ fun HomeScreen(
                                 Text("← Полки", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                             LazyRow(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                lazyItems(TvHomeFilter.entries, key = { it.name }) { flt ->
+                                lazyItems(TvHomeFilter.values().toList(), key = { it.name }) { flt ->
                                     val isSel = activeFilter == flt
+                                    var chipFocused by remember { mutableStateOf(false) }
                                     Box(
                                         modifier = Modifier
-                                            .height(34.dp)
+                                            .height(36.dp)
+                                            .onFocusChanged { chipFocused = it.hasFocus }
+                                            .then(if (hasGridItems) Modifier.focusProperties { down = catalogFirstCardFocus } else Modifier)
                                             .tvFocusable(
-                                                focusedBorderColor = if (isSel) Color.White else TvCinema.Accent,
+                                                focusedBorderColor = if (isSel) TvCinema.Accent else Color.White,
                                                 cornerRadius = 18.dp,
-                                                borderWidth = 2.dp,
+                                                borderWidth = 3.dp,
                                                 liteMode = isLowRam
                                             )
                                             .clip(RoundedCornerShape(18.dp))
-                                            .background(if (isSel) Color.White else TvCinema.Surface)
+                                            .background(
+                                                when {
+                                                    isSel -> Color.White
+                                                    chipFocused -> TvCinema.SurfaceRaised
+                                                    else -> TvCinema.Surface
+                                                }
+                                            )
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null
@@ -468,9 +502,13 @@ fun HomeScreen(
                                     ) {
                                         Text(
                                             text = flt.label,
-                                            color = if (isSel) Color(0xFF0B0D14) else Color(0xFFD2D7E5),
+                                            color = when {
+                                                isSel -> Color(0xFF0B0D14)
+                                                chipFocused -> Color.White
+                                                else -> Color(0xFFD2D7E5)
+                                            },
                                             fontSize = 12.sp,
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            fontWeight = if (isSel || chipFocused) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1
                                         )
                                     }
@@ -498,6 +536,7 @@ fun HomeScreen(
                             }
                         } else {
                             LazyVerticalGrid(
+                                state = catalogGridState,
                                 columns = GridCells.Fixed(5),
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
                                 contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
@@ -507,7 +546,7 @@ fun HomeScreen(
                                 gridItemsIndexed(
                                     displayGridItems,
                                     key = { idx, g -> "grid_${activeFilter.name}_${g.cleanTitle}|${g.year}|$idx" }
-                                ) { _, g ->
+                                ) { idx, g ->
                                     val logMatch = matchLogForGroup(g)
                                     val progress = if (logMatch != null && logMatch.duration > 0L && logMatch.position > 20_000L) {
                                         (logMatch.position.toFloat() / logMatch.duration.toFloat()).coerceIn(0.04f, 1f)
@@ -519,6 +558,7 @@ fun HomeScreen(
                                         isBookmarked = isGroupBookmarked(g),
                                         resumeBadge = logMatch?.takeIf { it.position > 20_000L }?.let { formatResumeMmSs(it.position) },
                                         fillWidth = true,
+                                        modifier = if (idx == 0) Modifier.focusRequester(catalogFirstCardFocus) else Modifier,
                                         onClick = { selected = g }
                                     )
                                 }
@@ -527,12 +567,12 @@ fun HomeScreen(
                     }
                 }
                 else -> {
-                    // ALPAC-стиль: полноэкранный живой Hero + плавные горизонтальные полки
                     val hero = focusedGroup ?: cinemaShelves.firstOrNull()?.items?.firstOrNull() ?: s.items.first()
                     val heroLog = matchLogForGroup(hero)
                     val heroBookmarked = isGroupBookmarked(hero)
 
                     LazyColumn(
+                        state = shelvesListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 32.dp)
                     ) {
@@ -543,6 +583,8 @@ fun HomeScreen(
                                 isBookmarked = heroBookmarked,
                                 isLowRam = isLowRam,
                                 totalCatalogCount = s.items.size,
+                                primaryFocusRequester = topDownFocusTarget,
+                                downFocusRequester = if (cinemaShelves.isNotEmpty()) shelfFirstFocus else null,
                                 onPlayNow = { smartPlayGroup(hero) },
                                 onOpenDetails = { selected = hero },
                                 onToggleBookmark = { toggleBookmarkGroup(hero) },
@@ -594,10 +636,10 @@ fun HomeScreen(
                                                 progressFraction = progress,
                                                 isBookmarked = isGroupBookmarked(g),
                                                 resumeBadge = logMatch?.takeIf { it.position > 20_000L }?.let { formatResumeMmSs(it.position) },
-                                                modifier = (if (isAnchor) Modifier.focusRequester(firstPosterFocus) else Modifier)
-                                                    .onFocusChanged { st ->
-                                                        if (st.hasFocus) pendingFocusGroup = g
-                                                    },
+                                                modifier = if (isAnchor) Modifier.focusRequester(shelfFirstFocus) else Modifier,
+                                                onFocusChangedState = { focused ->
+                                                    if (focused) pendingFocusGroup = g
+                                                },
                                                 onClick = { selected = g }
                                             )
                                         }
@@ -615,9 +657,9 @@ fun HomeScreen(
                                 Box(
                                     modifier = Modifier
                                         .height(42.dp)
-                                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(TvCinema.Surface)
+                                        .background(TvCinema.SurfaceRaised)
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
@@ -627,7 +669,7 @@ fun HomeScreen(
                                 ) {
                                     Text(
                                         "⊞ Открыть весь каталог (${s.items.size}) по жанрам",
-                                        color = TvCinema.Text,
+                                        color = Color.White,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -639,7 +681,6 @@ fun HomeScreen(
             }
         }
     } else {
-        // Телефонный интерфейс полностью сохранён
         val content: @Composable () -> Unit = {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -745,6 +786,8 @@ private fun TvCinemaHeroBanner(
     isBookmarked: Boolean,
     isLowRam: Boolean,
     totalCatalogCount: Int,
+    primaryFocusRequester: FocusRequester,
+    downFocusRequester: FocusRequester?,
     onPlayNow: () -> Unit,
     onOpenDetails: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -760,7 +803,6 @@ private fun TvCinemaHeroBanner(
             .fillMaxWidth()
             .height(288.dp)
     ) {
-        // Правый мягкий задник с плавным двойным градиентом (ALPAC .sx + .sy)
         Box(
             modifier = Modifier
                 .fillMaxHeight()
@@ -821,7 +863,6 @@ private fun TvCinemaHeroBanner(
             Box(Modifier.fillMaxSize().background(HeroVerticalMelt))
         }
 
-        // Левая информативная область Hero
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -857,7 +898,6 @@ private fun TvCinemaHeroBanner(
                 )
                 Spacer(Modifier.height(8.dp))
 
-                // Мета-пилюли (ALPAC .pill.imdb + чипы)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -927,7 +967,10 @@ private fun TvCinemaHeroBanner(
                 }
             }
 
-            // Действия прямо с Hero (мягкие округлые пилюли ALPAC)
+            val downPropMod = if (downFocusRequester != null) {
+                Modifier.focusProperties { down = downFocusRequester }
+            } else Modifier
+
             Row(
                 modifier = Modifier.focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -940,8 +983,10 @@ private fun TvCinemaHeroBanner(
                 }
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
-                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.04f)
+                        .height(40.dp)
+                        .focusRequester(primaryFocusRequester)
+                        .then(downPropMod)
+                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 3.dp, liteMode = isLowRam, scaleOnFocus = 1.04f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
                         .clickable(
@@ -957,10 +1002,11 @@ private fun TvCinemaHeroBanner(
 
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
-                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 12.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
+                        .height(40.dp)
+                        .then(downPropMod)
+                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x28FFFFFF))
+                        .background(TvCinema.SurfaceRaised)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -979,10 +1025,11 @@ private fun TvCinemaHeroBanner(
 
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 19.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.05f)
+                        .size(40.dp)
+                        .then(downPropMod)
+                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 20.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.05f)
                         .clip(CircleShape)
-                        .background(if (isBookmarked) TvCinema.Accent else Color(0x24FFFFFF))
+                        .background(if (isBookmarked) TvCinema.Accent else TvCinema.SurfaceRaised)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -995,10 +1042,11 @@ private fun TvCinemaHeroBanner(
 
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
-                        .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 12.dp, borderWidth = 2.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
+                        .height(40.dp)
+                        .then(downPropMod)
+                        .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0x1EFFFFFF))
+                        .background(TvCinema.SurfaceRaised)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -1009,9 +1057,9 @@ private fun TvCinemaHeroBanner(
                 ) {
                     Text(
                         "⊞ Каталог ($totalCatalogCount)",
-                        color = TvCinema.Muted,
+                        color = Color.White,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -1040,6 +1088,7 @@ private fun TvCinemaPosterCard(
     resumeBadge: String? = null,
     fillWidth: Boolean = false,
     modifier: Modifier = Modifier,
+    onFocusChangedState: (Boolean) -> Unit = {},
     onClick: () -> Unit
 ) {
     val ctx2 = LocalContext.current
@@ -1053,10 +1102,28 @@ private fun TvCinemaPosterCard(
             .build()
     }
     val typeTag = remember(g.mediaType) { mediaTypeLabel(g.mediaType) }
+    var cardFocused by remember { mutableStateOf(false) }
+
+    val scaleMod = if (!isLowRam) {
+        val sc by animateFloatAsState(
+            targetValue = if (cardFocused) 1.055f else 1f,
+            animationSpec = tween(durationMillis = 130),
+            label = "posterScale"
+        )
+        Modifier.graphicsLayer { scaleX = sc; scaleY = sc }
+    } else Modifier
 
     Column(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(120.dp))
+            .then(scaleMod)
+            .onFocusChanged { st ->
+                val f = st.hasFocus
+                if (cardFocused != f) {
+                    cardFocused = f
+                    onFocusChangedState(f)
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1067,15 +1134,39 @@ private fun TvCinemaPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .tvFocusable(
-                    focusedBorderColor = TvCinema.Accent,
-                    cornerRadius = 14.dp,
-                    borderWidth = 3.dp,
-                    liteMode = isLowRam,
-                    scaleOnFocus = 1.05f
-                )
                 .clip(PosterCardShape)
                 .background(PosterCardBg)
+                .drawWithContent {
+                    drawContent()
+                    if (cardFocused) {
+                        val accentPx = 3.2.dp.toPx()
+                        val half = accentPx / 2f
+                        val r = (14.dp.toPx() - half).coerceAtLeast(0f)
+                        drawRoundRect(
+                            color = TvCinema.Accent,
+                            topLeft = Offset(half, half),
+                            size = Size(
+                                (size.width - accentPx).coerceAtLeast(0f),
+                                (size.height - accentPx).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = CornerRadius(r, r),
+                            style = Stroke(width = accentPx)
+                        )
+                        val rimPx = 1.3.dp.toPx()
+                        val rHalf = rimPx / 2f
+                        val rCorner = (14.dp.toPx() - rHalf).coerceAtLeast(0f)
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(rHalf, rHalf),
+                            size = Size(
+                                (size.width - rimPx).coerceAtLeast(0f),
+                                (size.height - rimPx).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = CornerRadius(rCorner, rCorner),
+                            style = Stroke(width = rimPx)
+                        )
+                    }
+                }
         ) {
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 Text("🎬", fontSize = 26.sp)
@@ -1139,9 +1230,9 @@ private fun TvCinemaPosterCard(
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = if (progressFraction > 0f) 10.dp else 6.dp)
+                        .padding(end = 6.dp, bottom = 10.dp)
                         .clip(PosterBadgeShape)
-                        .background(Color(0xCC7C5CFF))
+                        .background(Color(0xBA121520))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(typeTag, fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -1154,7 +1245,7 @@ private fun TvCinemaPosterCard(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(3.5.dp)
-                        .background(Color.White.copy(alpha = 0.22f))
+                        .background(Color(0x55FFFFFF))
                 ) {
                     Box(
                         Modifier
@@ -1169,21 +1260,23 @@ private fun TvCinemaPosterCard(
         Spacer(Modifier.height(6.dp))
         Text(
             text = g.cleanTitle,
-            color = TvCinema.Text,
+            color = if (cardFocused) Color.White else TvCinema.Text,
             fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = if (cardFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        val subCaption = listOfNotNull(
-            g.year.takeIf { it.isNotBlank() },
-            g.genre.substringBefore(",").trim().takeIf { it.isNotBlank() }
-        ).joinToString(" · ")
-        if (subCaption.isNotBlank()) {
+        val subLine = remember(g.year, g.maxSeeds) {
+            listOfNotNull(
+                g.year.takeIf { it.isNotBlank() },
+                if (g.maxSeeds > 0) "▲ ${g.maxSeeds}" else null
+            ).joinToString(" · ")
+        }
+        if (subLine.isNotBlank()) {
             Text(
-                text = subCaption,
-                color = TvCinema.Muted,
-                fontSize = 10.sp,
+                text = subLine,
+                color = if (cardFocused) TvCinema.Text else TvCinema.Muted,
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1209,6 +1302,7 @@ private fun DetailsDialog(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var pickerFor by remember { mutableStateOf<TorrentItem?>(null) }
+    var pickerHash by remember { mutableStateOf("") }
     var filesFor by remember { mutableStateOf<List<TorrentFile>>(emptyList()) }
     var loadingFiles by remember { mutableStateOf(false) }
     var castTarget by remember { mutableStateOf<TorrentItem?>(null) }
@@ -1227,29 +1321,125 @@ private fun DetailsDialog(
 
     if (pickerFor != null) {
         val it = pickerFor!!
-        FilePickerDialog(
-            title = g.cleanTitle,
-            files = filesFor,
-            loading = loadingFiles,
-            onDismiss = { pickerFor = null },
-            onDownloadAll = {
-                pickerFor = null
-                DownloadRepository.enqueue(DownloadRequest(it.magnet, g.cleanTitle))
-                ctx.toast("Добавлено в закачки")
-            },
-            onDownloadSelected = { selectedFiles ->
-                pickerFor = null
-                DownloadRepository.enqueue(
-                    DownloadRequest(it.magnet, g.cleanTitle, selectedIndices = selectedFiles.map { f -> f.id })
-                )
-                ctx.toast("Добавлено файлов: ${selectedFiles.size}")
-            },
-            onPlayFile = { f ->
-                pickerFor = null
-                onClose()
-                PlayActions.playPhone(ctx, scope, it.magnet, it.title, it.poster, it.description, preferredFileIndex = f.id)
+        if (isTv) {
+            val videoFiles = remember(filesFor) {
+                val exts = setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
+                val v = filesFor.filter { f -> f.path.substringAfterLast(".", "").lowercase() in exts }
+                (if (v.isNotEmpty()) v else filesFor).sortedBy { it.path }
             }
-        )
+            val watchedSet = remember(savedLog) { savedLog?.watchedIndices?.toSet() ?: emptySet() }
+            Dialog(onDismissRequest = { pickerFor = null }) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = TvCinema.Surface,
+                    border = BorderStroke(1.dp, TvCinema.BorderSubtle),
+                    modifier = Modifier.fillMaxWidth().padding(8.dp)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(
+                            "📂 Серии / Файлы",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            g.cleanTitle,
+                            color = TvCinema.Muted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        when {
+                            loadingFiles -> Box(Modifier.fillMaxWidth().height(120.dp), Alignment.Center) {
+                                CircularProgressIndicator(color = TvCinema.Accent)
+                            }
+                            videoFiles.isEmpty() -> Text("Файлы не найдены", color = TvCinema.Muted, fontSize = 13.sp)
+                            else -> LazyColumn(
+                                Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                lazyItemsIndexed(videoFiles, key = { i, f -> "tvf_${f.id}_$i" }) { _, f ->
+                                    val isWatched = f.id in watchedSet
+                                    val isCur = savedLog?.fileIndex == f.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isCur) TvCinema.AccentSoft else TvCinema.SurfaceRaised)
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                pickerFor = null
+                                                onClose()
+                                                PlayActions.playPhone(ctx, scope, it.magnet, it.title, it.poster, it.description, preferredFileIndex = f.id)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (isCur) "▶ " else if (isWatched) "✓ " else "",
+                                            color = if (isCur) TvCinema.Gold else TvCinema.Mint,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                f.path.substringAfterLast("/"),
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                Helpers.formatSize(f.length),
+                                                color = TvCinema.Muted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { pickerFor = null },
+                            modifier = Modifier.fillMaxWidth().tvFocusable(focusedBorderColor = Color.White, cornerRadius = 10.dp, liteMode = isLowRam),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                        ) { Text("Закрыть") }
+                    }
+                }
+            }
+        } else {
+            FilePickerDialog(
+                title = it.title,
+                files = filesFor,
+                loading = loadingFiles,
+                onDismiss = { pickerFor = null },
+                onConfirm = { picked ->
+                    val h = pickerHash.ifBlank { MagnetUtil.hashOf(it.magnet) }
+                    picked.forEach { f ->
+                        DownloadRepository.enqueue(
+                            ctx,
+                            DownloadRequest(
+                                hash = h,
+                                fileIndex = f.id,
+                                fileName = f.path.substringAfterLast("/"),
+                                title = g.cleanTitle,
+                                magnet = it.magnet,
+                                totalBytes = f.length,
+                                relPath = f.path
+                            )
+                        )
+                    }
+                    pickerFor = null
+                    ctx.toast("В очередь: ${picked.size}")
+                }
+            )
+        }
     }
 
     castTarget?.let { it ->
@@ -1267,7 +1457,6 @@ private fun DetailsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = !isTv)
     ) {
         if (isTv) {
-            // Полноэкранная Cinema-страница фильма как в ALPAC Details.js
             Box(Modifier.fillMaxSize().background(TvCinema.Bg)) {
                 val backdropUrl = remember(g.poster) { posterUrl(g.poster) }
                 if (backdropUrl.isNotBlank()) {
@@ -1362,7 +1551,6 @@ private fun DetailsDialog(
                             )
 
                             Spacer(Modifier.height(12.dp))
-                            // Плитки метрик ALPAC .tiles
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1379,15 +1567,14 @@ private fun DetailsDialog(
 
                             if (savedLog != null && (savedLog.position > 10_000L || savedLog.fileIndex > 1)) {
                                 Spacer(Modifier.height(12.dp))
-                                val frac = if (savedLog.duration > 0L) {
-                                    (savedLog.position.toFloat() / savedLog.duration.toFloat()).coerceIn(0.03f, 1f)
-                                } else 0.1f
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    val epNote = buildString {
-                                        if (savedLog.fileIndex > 1) append("Файл #${savedLog.fileIndex} · ")
-                                        if (savedLog.position > 10_000L) append(formatResumeMmSs(savedLog.position))
-                                        if (savedLog.duration > 0L) append(" / ${formatResumeMmSs(savedLog.duration)}")
-                                    }
+                                val frac = if (savedLog.duration > 0L) (savedLog.position.toFloat() / savedLog.duration.toFloat()).coerceIn(0.03f, 1f) else 0f
+                                val epNote = buildString {
+                                    if (savedLog.fileIndex > 0 && g.mediaType in setOf("serial", "anime")) append("Серия ${savedLog.fileIndex} · ")
+                                    append("${formatResumeMmSs(savedLog.position)}")
+                                    if (savedLog.duration > 0L) append(" / ${formatResumeMmSs(savedLog.duration)}")
+                                    if (savedLog.audioPref.isNotBlank()) append(" · 🎙 ${savedLog.audioPref}")
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Text("Прогресс: $epNote", color = Color(0xFFDCE1EE), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     Box(
                                         Modifier
@@ -1406,7 +1593,6 @@ private fun DetailsDialog(
                                 }
                             }
 
-                            // Кликабельные чипы жанров + режиссёр/актёры
                             val genres = remember(g.genre) {
                                 g.genre.split(",", "·").map { it.trim() }.filter { it.isNotBlank() }.take(5)
                             }
@@ -1465,7 +1651,6 @@ private fun DetailsDialog(
                             }
 
                             Spacer(Modifier.height(16.dp))
-                            // Главные кнопки действий (ALPAC primary gradient + ghost + circle)
                             Row(
                                 modifier = Modifier.focusGroup(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1670,11 +1855,13 @@ private fun DetailsDialog(
                                         indication = null
                                     ) {
                                         pickerFor = item
+                                        pickerHash = MagnetUtil.hashOf(item.magnet)
                                         loadingFiles = true
                                         filesFor = emptyList()
                                         scope.launch {
                                             try {
                                                 val h = TorrentRepository.add(item.magnet) ?: MagnetUtil.hashOf(item.magnet)
+                                                pickerHash = h
                                                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                                     try { TorrentRepository.preload(h, 5, 4) } catch (_: Exception) {}
                                                 }
@@ -1703,7 +1890,6 @@ private fun DetailsDialog(
                 }
             }
         } else {
-            // Телефонный диалог сохранён компактным
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -1760,10 +1946,11 @@ private fun DetailsDialog(
                             }
                             Spacer(Modifier.width(4.dp))
                             Button(onClick = {
-                                pickerFor = item; loadingFiles = true; filesFor = emptyList()
+                                pickerFor = item; pickerHash = MagnetUtil.hashOf(item.magnet); loadingFiles = true; filesFor = emptyList()
                                 scope.launch {
                                     try {
                                         val h = TorrentRepository.add(item.magnet) ?: MagnetUtil.hashOf(item.magnet)
+                                        pickerHash = h
                                         var got = emptyList<TorrentFile>()
                                         val dl = System.currentTimeMillis() + 20000L
                                         while (System.currentTimeMillis() < dl && got.isEmpty()) {

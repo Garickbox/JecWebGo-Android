@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -28,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -54,6 +54,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private val TopOsdScrim = Brush.verticalGradient(
     0.0f to Color(0xDC07080D),
@@ -85,6 +86,7 @@ internal fun BoxScope.PlayerControlsOverlay(
     vlcView: VLCVideoLayout,
     isTv: Boolean = false,
     overscanPad: Dp = 0.dp,
+    onScrubActivity: () -> Unit = {},
     onBack: () -> Unit,
     onPlaybackRateChange: (Float) -> Unit,
     onOpenSpeedMenu: () -> Unit,
@@ -100,9 +102,28 @@ internal fun BoxScope.PlayerControlsOverlay(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
     var seekFocused by remember { mutableStateOf(false) }
+    var pendingSeekMs by remember { mutableStateOf<Long?>(null) }
+    var lastScrubKeyMs by remember { mutableLongStateOf(0L) }
+    var scrubStreak by remember { mutableIntStateOf(0) }
+    var scrubDir by remember { mutableIntStateOf(0) }
     val playFocusRequester = remember { FocusRequester() }
     var clockNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val clockFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    LaunchedEffect(seekFocused) {
+        if (!seekFocused) {
+            pendingSeekMs = null
+            scrubStreak = 0
+            scrubDir = 0
+        }
+    }
+
+    BackHandler(enabled = isTv && pendingSeekMs != null) {
+        pendingSeekMs = null
+        scrubStreak = 0
+        scrubDir = 0
+        onScrubActivity()
+    }
 
     LaunchedEffect(isTv) {
         if (isTv) {
@@ -131,7 +152,7 @@ internal fun BoxScope.PlayerControlsOverlay(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 19.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+                    .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 19.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
                     .clip(CircleShape)
                     .background(Color(0xB8121520))
                     .clickable(
@@ -172,11 +193,12 @@ internal fun BoxScope.PlayerControlsOverlay(
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.04f)
                     .clip(RoundedCornerShape(17.dp))
                     .background(Color(0xB8121520))
                     .combinedClickable(
                         onClick = {
+                            onScrubActivity()
                             val nextRate = when (playbackRate) {
                                 1.0f -> 1.25f
                                 1.25f -> 1.5f
@@ -198,7 +220,7 @@ internal fun BoxScope.PlayerControlsOverlay(
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.04f)
                     .clip(RoundedCornerShape(17.dp))
                     .background(if (sleepTimerEndMs > 0L) TvCinema.AccentSoft else Color(0xB8121520))
                     .clickable(
@@ -221,11 +243,12 @@ internal fun BoxScope.PlayerControlsOverlay(
             Box(
                 modifier = Modifier
                     .height(34.dp)
-                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.04f)
                     .clip(RoundedCornerShape(17.dp))
                     .background(Color(0xB8121520))
                     .combinedClickable(
                         onClick = {
+                            onScrubActivity()
                             val nextIdx = (aspectIndex + 1) % aspectLabelsTop.size
                             onAspectIndexChange(nextIdx)
                             val newAspect = if (nextIdx == 0) null else aspectLabelsTop[nextIdx]
@@ -241,7 +264,7 @@ internal fun BoxScope.PlayerControlsOverlay(
         }
     }
 
-    // Чистый кадр в центре: лёгкий индикатор только при паузе (или тапе на телефоне)
+    // Чистый кадр в центре: лёгкий индикатор только при паузе
     if (!isPlaying) {
         Box(
             modifier = Modifier
@@ -256,7 +279,7 @@ internal fun BoxScope.PlayerControlsOverlay(
     }
 
     // Мягкий нижний scrim + парящая стеклянная капсула ALPAC (.panel)
-    Box(
+    Column(
         Modifier
             .fillMaxWidth()
             .align(Alignment.BottomCenter)
@@ -265,9 +288,33 @@ internal fun BoxScope.PlayerControlsOverlay(
                 bottom = overscanPad + 14.dp,
                 start = overscanPad + if (isTv) 24.dp else 10.dp,
                 end = overscanPad + if (isTv) 24.dp else 10.dp,
-                top = 26.dp
-            )
+                top = 20.dp
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        val activePreviewMs = pendingSeekMs
+        if (isTv && activePreviewMs != null) {
+            val deltaMs = activePreviewMs - position
+            val sign = if (deltaMs >= 0L) "+" else "-"
+            val deltaStr = "$sign${formatTime(abs(deltaMs))}"
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xEB141826),
+                border = BorderStroke(1.dp, TvCinema.Gold.copy(alpha = 0.7f))
+            ) {
+                Text(
+                    text = "Перемотка: ${formatTime(activePreviewMs)} ($deltaStr) · OK — перейти · Назад — отмена",
+                    color = TvCinema.Gold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -280,11 +327,16 @@ internal fun BoxScope.PlayerControlsOverlay(
                     .padding(horizontal = if (isTv) 20.dp else 12.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val displayPosMs = if (isScrubbing && duration > 0) (scrubFraction * duration).toLong() else position
+                val displayPosMs = when {
+                    isScrubbing && duration > 0L -> (scrubFraction * duration).toLong()
+                    activePreviewMs != null -> activePreviewMs
+                    else -> position
+                }
+                val realFrac = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
                 val progressFrac = when {
                     isScrubbing -> scrubFraction.coerceIn(0f, 1f)
-                    duration > 0L -> (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                    else -> 0f
+                    activePreviewMs != null && duration > 0L -> (activePreviewMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                    else -> realFrac
                 }
 
                 // Строка таймлайна
@@ -295,7 +347,7 @@ internal fun BoxScope.PlayerControlsOverlay(
                 ) {
                     Text(
                         text = formatTime(displayPosMs),
-                        color = Color.White,
+                        color = if (activePreviewMs != null) TvCinema.Gold else Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -314,21 +366,52 @@ internal fun BoxScope.PlayerControlsOverlay(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(26.dp)
+                                .height(32.dp)
                                 .onFocusChanged { st -> seekFocused = st.hasFocus }
+                                .tvFocusable(
+                                    focusedBorderColor = if (activePreviewMs != null) TvCinema.Gold else Color.White,
+                                    cornerRadius = 16.dp,
+                                    borderWidth = 2.5.dp,
+                                    scaleOnFocus = 1.0f
+                                )
+                                .padding(horizontal = 10.dp)
                                 .onPreviewKeyEvent { ev ->
                                     if (ev.type != KeyEventType.KeyDown || duration <= 0L) return@onPreviewKeyEvent false
                                     when (ev.key) {
-                                        Key.DirectionLeft -> {
-                                            mediaPlayer.time = (mediaPlayer.time - 15_000L).coerceAtLeast(0L)
-                                            true
-                                        }
-                                        Key.DirectionRight -> {
-                                            mediaPlayer.time = (mediaPlayer.time + 15_000L).coerceAtMost((duration - 1000L).coerceAtLeast(0L))
+                                        Key.DirectionLeft, Key.DirectionRight -> {
+                                            val dir = if (ev.key == Key.DirectionLeft) -1 else 1
+                                            val now = System.currentTimeMillis()
+                                            if (dir != scrubDir || now - lastScrubKeyMs > 650L) {
+                                                scrubDir = dir
+                                                scrubStreak = 1
+                                            } else {
+                                                scrubStreak++
+                                            }
+                                            lastScrubKeyMs = now
+                                            val stepMs = when {
+                                                scrubStreak >= 10 -> maxOf(120_000L, duration / 35L)
+                                                scrubStreak >= 6 -> 60_000L
+                                                scrubStreak >= 3 -> 30_000L
+                                                else -> 15_000L
+                                            }
+                                            val base = pendingSeekMs ?: position.coerceAtLeast(0L)
+                                            val maxTarget = (duration - 2_000L).coerceAtLeast(0L)
+                                            pendingSeekMs = (base + dir * stepMs).coerceIn(0L, maxTarget)
+                                            onScrubActivity()
                                             true
                                         }
                                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                            if (isPlaying) mediaPlayer.pause() else mediaPlayer.play()
+                                            val target = pendingSeekMs
+                                            if (target != null) {
+                                                pendingSeekMs = null
+                                                scrubStreak = 0
+                                                scrubDir = 0
+                                                mediaPlayer.time = target
+                                                onScrubActivity()
+                                            } else {
+                                                if (isPlaying) mediaPlayer.pause() else mediaPlayer.play()
+                                                onScrubActivity()
+                                            }
                                             true
                                         }
                                         else -> false
@@ -342,13 +425,27 @@ internal fun BoxScope.PlayerControlsOverlay(
                                     .fillMaxWidth()
                                     .height(barHeight)
                                     .clip(RoundedCornerShape(5.dp))
-                                    .background(Color.White.copy(alpha = 0.2f))
+                                    .background(Color.White.copy(alpha = 0.20f))
                             ) {
+                                if (activePreviewMs != null && realFrac > 0.002f) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(realFrac)
+                                            .background(Color.White.copy(alpha = 0.42f))
+                                    )
+                                }
                                 Box(
                                     Modifier
                                         .fillMaxHeight()
                                         .fillMaxWidth(progressFrac)
-                                        .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                                        .background(
+                                            if (activePreviewMs != null) {
+                                                Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.Gold))
+                                            } else {
+                                                Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose))
+                                            }
+                                        )
                                 )
                             }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -359,10 +456,7 @@ internal fun BoxScope.PlayerControlsOverlay(
                                     Modifier
                                         .size(knobSize)
                                         .clip(CircleShape)
-                                        .background(Color.White)
-                                        .then(
-                                            if (seekFocused) Modifier.background(Color.White) else Modifier
-                                        )
+                                        .background(if (activePreviewMs != null) TvCinema.Gold else Color.White)
                                 )
                                 if (progressFrac < 0.99f) {
                                     Spacer(Modifier.weight((1f - progressFrac).coerceIn(0.01f, 0.99f)))
@@ -404,7 +498,6 @@ internal fun BoxScope.PlayerControlsOverlay(
                 val curIdxInList = seriesList.indexOfFirst { it.id == currentIdx }
                 val showPrev = seriesList.size > 1 && curIdxInList > 0
                 val showNext = seriesList.size > 1 && curIdxInList >= 0 && curIdxInList < seriesList.size - 1
-                val showIntroSkip = isTv && seriesList.size > 1 && position < 360_000L && duration > 120_000L
 
                 Row(
                     modifier = Modifier.fillMaxWidth().focusGroup(),
@@ -426,9 +519,12 @@ internal fun BoxScope.PlayerControlsOverlay(
                         OsdCircleButton(
                             icon = Icons.Filled.Replay10,
                             desc = "-10с",
-                            onClick = { mediaPlayer.time = (mediaPlayer.time - 10_000L).coerceAtLeast(0L) }
+                            onClick = {
+                                onScrubActivity()
+                                mediaPlayer.time = (mediaPlayer.time - 10_000L).coerceAtLeast(0L)
+                            }
                         )
-                        // Главная кнопка Play/Pause прямо в капсуле!
+                        // Главная кнопка Play/Pause прямо в капсуле
                         Box(
                             modifier = Modifier
                                 .height(42.dp)
@@ -439,7 +535,10 @@ internal fun BoxScope.PlayerControlsOverlay(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
-                                ) { if (isPlaying) mediaPlayer.pause() else mediaPlayer.play() }
+                                ) {
+                                    onScrubActivity()
+                                    if (isPlaying) mediaPlayer.pause() else mediaPlayer.play()
+                                }
                                 .padding(horizontal = 18.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -453,7 +552,11 @@ internal fun BoxScope.PlayerControlsOverlay(
                         OsdCircleButton(
                             icon = Icons.Filled.Forward10,
                             desc = "+10с",
-                            onClick = { mediaPlayer.time = mediaPlayer.time + 10_000L }
+                            onClick = {
+                                onScrubActivity()
+                                val maxT = if (duration > 0L) (duration - 1500L).coerceAtLeast(0L) else Long.MAX_VALUE
+                                mediaPlayer.time = (mediaPlayer.time + 10_000L).coerceAtMost(maxT)
+                            }
                         )
                         if (showNext) {
                             OsdCircleButton(
@@ -461,26 +564,6 @@ internal fun BoxScope.PlayerControlsOverlay(
                                 desc = "Следующая серия",
                                 onClick = onNextSeries
                             )
-                        }
-                        if (showIntroSkip) {
-                            Box(
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(TvCinema.AccentSoft)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        val target = (mediaPlayer.time + 85_000L).coerceAtMost((duration - 5_000L).coerceAtLeast(0L))
-                                        mediaPlayer.time = target
-                                    }
-                                    .padding(horizontal = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("+85с Заставка", color = Color(0xFFD8CCFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
                         }
                     }
 
@@ -512,7 +595,7 @@ private fun OsdCircleButton(
     Box(
         modifier = Modifier
             .size(38.dp)
-            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 19.dp, borderWidth = 2.dp, scaleOnFocus = 1.06f)
+            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 19.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
             .clip(CircleShape)
             .background(Color(0x1CFFFFFF))
             .clickable(
@@ -535,7 +618,7 @@ private fun OsdPillButton(
     Row(
         modifier = Modifier
             .height(36.dp)
-            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.dp, scaleOnFocus = 1.04f)
+            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 18.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.04f)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0x1CFFFFFF))
             .clickable(

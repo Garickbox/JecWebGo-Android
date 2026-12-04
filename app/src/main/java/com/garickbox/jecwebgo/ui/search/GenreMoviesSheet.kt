@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.garickbox.jecwebgo.data.network.TmdbMovie
 import com.garickbox.jecwebgo.data.network.TmdbRepository
+import com.garickbox.jecwebgo.ui.common.TvCinema
+import com.garickbox.jecwebgo.ui.common.TvSupport
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 
 @Composable
@@ -37,6 +39,7 @@ fun GenreMoviesSheet(
     onActorClick: (Int, String) -> Unit = { _, _ -> }
 ) {
     val ctx = LocalContext.current
+    val isTv = remember(ctx) { TvSupport.isTvUi(ctx) }
     var movies by remember { mutableStateOf<List<TmdbMovie>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var detailsMovie by remember(title) { mutableStateOf<TmdbMovie?>(null) }
@@ -83,27 +86,27 @@ fun GenreMoviesSheet(
         }
         androidx.compose.material3.Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+            color = if (isTv) TvCinema.Bg else MaterialTheme.colorScheme.background
         ) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = if (isTv) 24.dp else 12.dp)) {
                 Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth().padding(top = if (isTv) 12.dp else 6.dp, bottom = 8.dp),
+                    color = if (isTv) TvCinema.Surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                    border = BorderStroke(1.dp, if (isTv) TvCinema.BorderSubtle else MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("$emoji $title", style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold, color = if (isTv) Color.White else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f))
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(32.dp).tvFocusable(cornerRadius = 8.dp, borderWidth = 2.dp, scaleOnFocus = 1.05f)
+                            modifier = Modifier.size(36.dp).tvFocusable(focusedBorderColor = Color.White, cornerRadius = 10.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.05f)
                         ) {
-                            Text("✕", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("✕", fontSize = 18.sp, color = if (isTv) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
