@@ -8,29 +8,25 @@ import org.junit.Test
 class PlayerOverlayPolicyTest {
 
     @Test
-    fun `hides when playing, no sheets open`() {
-        assertTrue(PlayerOverlayPolicy.shouldAutoHide(true, false, true))
-    }
-
-    @Test
-    fun `does not hide while paused`() {
-        assertFalse(PlayerOverlayPolicy.shouldAutoHide(true, false, false))
+    fun `hides when no sheets open regardless of playing state`() {
+        assertTrue(PlayerOverlayPolicy.shouldAutoHide(true, false))
     }
 
     @Test
     fun `does not hide while a sheet is open`() {
-        assertFalse(PlayerOverlayPolicy.shouldAutoHide(true, true, true))
-        assertFalse(PlayerOverlayPolicy.shouldAutoHide(true, true, false))
+        assertFalse(PlayerOverlayPolicy.shouldAutoHide(true, true))
     }
 
     @Test
     fun `already hidden stays hidden`() {
-        assertFalse(PlayerOverlayPolicy.shouldAutoHide(false, false, true))
+        assertFalse(PlayerOverlayPolicy.shouldAutoHide(false, false))
     }
 
     @Test
-    fun `timeouts differ for tv and touch`() {
-        assertEquals(5_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = true))
-        assertEquals(4_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = false))
+    fun `timeouts playing vs paused and tv vs touch`() {
+        assertEquals(5_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = true, isPlaying = true))
+        assertEquals(4_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = false, isPlaying = true))
+        assertEquals(10_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = true, isPlaying = false))
+        assertEquals(10_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = false, isPlaying = false))
     }
 }

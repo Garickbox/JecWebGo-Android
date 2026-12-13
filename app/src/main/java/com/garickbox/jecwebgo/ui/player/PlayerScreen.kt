@@ -21,10 +21,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -849,9 +845,9 @@ private fun PlayerScreenImpl(
     }
 
     LaunchedEffect(controlsVisible, keyActivityNonce, anySheetOpen, isPlaying) {
-        if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen, isPlaying)) {
-            delay(PlayerOverlayPolicy.autoHideTimeoutMs(isTv))
-            if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen, isPlaying)) {
+        if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen)) {
+            delay(PlayerOverlayPolicy.autoHideTimeoutMs(isTv, isPlaying))
+            if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen)) {
                 controlsVisible = false
             }
         }
@@ -1266,8 +1262,8 @@ private fun PlayerScreenImpl(
 
             AnimatedVisibility(
                 visible = showNextUp && nextEpisode != null,
-                enter = fadeIn(tween(200)) + slideInHorizontally(tween(250)) { it / 2 },
-                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(200)) { it / 2 }
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(160))
             ) {
                 val ep = nextEpisode ?: return@AnimatedVisibility
                 val remSec = ((duration - position) / 1000L).coerceAtLeast(1L)
@@ -1373,8 +1369,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = audioSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
     ) {
         AudioTrackSheet(
             audioTracks = audioTracks,
@@ -1393,8 +1389,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = subSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
     ) {
         SubtitleTrackSheet(
             subTracks = subTracks,
@@ -1409,8 +1405,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = sleepSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
     ) {
         SleepTimerSheet(
             duration = duration,
@@ -1424,8 +1420,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = speedMenuSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
     ) {
         SpeedMenuSheet(
             playbackRate = playbackRate,
@@ -1437,8 +1433,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = aspectMenuSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
     ) {
         AspectMenuSheet(
             aspectIndex = aspectIndex,
@@ -1451,8 +1447,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = seriesSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
     ) {
         SeriesPickerSheet(
             loadingSeries = loadingSeries,
