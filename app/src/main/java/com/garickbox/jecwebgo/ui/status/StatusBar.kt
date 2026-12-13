@@ -42,10 +42,14 @@ fun StatusBar(
                 val tsDef = async(Dispatchers.IO) { TorrentRepository.isAlive() }
                 val jacDef = async(Dispatchers.IO) {
                     runCatching {
-                        val req = Request.Builder()
-                            .url("https://jac.red/api/v1.0/torrents?search=jecwebprobe99")
-                            .build()
-                        HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+                        // Инстанс/ключ из настроек. Достижимость != авторизация:
+                        // живой jac.red без ключа отдаёт 401 — это НЕ «мёртв».
+                        val st = runCatching { com.garickbox.jecwebgo.data.store.SettingsStore.load(ctx) }.getOrNull()
+                        val base = st?.jacred_base_url?.trim()?.trimEnd('/')?.ifBlank { "https://jac.red" } ?: "https://jac.red"
+                        val key = st?.jacred_api_key.orEmpty()
+                        val url = "$base/api/v1.0/torrents?search=jecwebprobe99" + if (key.isNotBlank()) "&apikey=$key" else ""
+                        val req = Request.Builder().url(url).build()
+                        HttpClient.probeClient.newCall(req).execute().use { it.code < 500 }
                     }.getOrDefault(false)
                 }
                 val posterDef = async(Dispatchers.IO) {

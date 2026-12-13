@@ -284,6 +284,7 @@ class MainActivity : ComponentActivity() {
                     else -> subRoute ?: pagerRoute
                 }
                 var pendingSearch by remember { mutableStateOf<String?>(null) }
+                var homeDetailOpen by remember { mutableStateOf(false) }
                 var tvRefreshNonce by remember { mutableIntStateOf(0) }
 
                 BackHandler(enabled = isTvUi && !inSubroute && tvPageIdx != 0) {
@@ -303,19 +304,20 @@ class MainActivity : ComponentActivity() {
                         layoutReloadKey.intValue++
                     }
                 }
-                val hideNavBar = subRoute == "player"
-                    && (playerRequest?.loading == true || playerRequest?.isPlaying == true)
+                val hideNavBar = (subRoute == "player"
+                    && (playerRequest?.loading == true || playerRequest?.isPlaying == true)) || homeDetailOpen
                 val overscanPad = if (isTvUi && subRoute != "player") {
                     TvSupport.overscanPaddingDp(appSettings.tv_overscan_pct)
                 } else 0.dp
                 val tvNavItems = remember {
                     listOf(
                         TvNavItem("home", "Главная", Icons.Filled.Home),
-                        TvNavItem("search", "Поиск", Icons.Filled.Search)
+                        TvNavItem("search", "Поиск", Icons.Filled.Search),
+                        TvNavItem("downloads", "Загрузки", Icons.Filled.Download)
                     )
                 }
                 LaunchedEffect(isTvUi) {
-                    if (isTvUi && tvPageIdx !in 0..1) tvPageIdx = 0
+                    if (isTvUi && tvPageIdx !in 0..2) tvPageIdx = 0
                 }
                 val selectedTvRoute = if (inSubroute && subRoute != "player") (subRoute ?: pagerRoute) else pagerRoute
                 val effectiveBottomBarHeight = if (isTvUi) 0.dp else 56.dp
@@ -358,7 +360,8 @@ class MainActivity : ComponentActivity() {
                                         isTv = true,
                                         isLowRam = tvLite,
                                         contentFocusRequester = tvContentFocusRequester,
-                                        vm = homeVm
+                                        vm = homeVm,
+                                        onDetailOpenChange = { homeDetailOpen = it }
                                     )
                                     1 -> SearchScreen(
                                         pendingQuery = pendingSearch,
@@ -369,6 +372,11 @@ class MainActivity : ComponentActivity() {
                                         contentFocusRequester = tvContentFocusRequester,
                                         vm = searchVm
                                     )
+                                    2 -> DownloadScreenWin95(
+                                        vm = dlVm,
+                                        onNavigate = { route -> nav.navigate(route) { launchSingleTop = true } },
+                                        bottomBarHeight = 0.dp
+                                    )
                                     else -> HomeScreen(
                                         onOpenSearch = { q ->
                                             pendingSearch = q
@@ -378,7 +386,8 @@ class MainActivity : ComponentActivity() {
                                         isTv = true,
                                         isLowRam = tvLite,
                                         contentFocusRequester = tvContentFocusRequester,
-                                        vm = homeVm
+                                        vm = homeVm,
+                                        onDetailOpenChange = { homeDetailOpen = it }
                                     )
                                 }
                             }
@@ -401,7 +410,8 @@ class MainActivity : ComponentActivity() {
                                         tvRefreshNonce = tvRefreshNonce,
                                         isTv = false,
                                         isLowRam = tvLite,
-                                        vm = homeVm
+                                        vm = homeVm,
+                                        onDetailOpenChange = { homeDetailOpen = it }
                                     )
                                     1 -> SearchScreen(
                                         pendingQuery = pendingSearch,
@@ -507,19 +517,7 @@ class MainActivity : ComponentActivity() {
                                     .fillMaxWidth()
                                     .navigationBarsPadding()
                             ) {
-                                if (selectedTab == "downloads") {
-                                    Win95BottomBar(
-                                        tabs = tabs.map { t -> Win95Tab(t.route, t.label, t.icon) },
-                                        selectedRoute = "downloads",
-                                        onSelect = { tab ->
-                                            val idx = tabs.indexOfFirst { it.route == tab.route }
-                                            if (idx >= 0) {
-                                                if (inSubroute) nav.popBackStack("empty", inclusive = false)
-                                                scope.launch { pagerState.animateScrollToPage(idx) }
-                                            }
-                                        }
-                                    )
-                                } else {
+                                // Единый мягкий бар для всех вкладок (Win95-бар убран в пользу консистентности)
                                     Box(
                                         Modifier
                                             .padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
@@ -559,7 +557,6 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                         }  // key(layoutReloadKey) NavBar

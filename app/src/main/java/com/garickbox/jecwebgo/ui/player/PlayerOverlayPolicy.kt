@@ -8,10 +8,10 @@ package com.garickbox.jecwebgo.ui.player
  * Таймер перезапускается любым взаимодействием (keyActivityNonce).
  */
 object PlayerOverlayPolicy {
-    fun autoHideTimeoutMs(isTv: Boolean, isPlaying: Boolean): Long = when {
-        isPlaying && isTv -> 5_000L
-        isPlaying -> 4_000L
-        else -> 10_000L
+    fun autoHideTimeoutMs(isTv: Boolean, isPlaying: Boolean, isBuffering: Boolean = false): Long = when {
+        isBuffering || !isPlaying -> 10_000L
+        isTv -> 5_000L
+        else -> 4_000L
     }
 
     fun shouldAutoHide(controlsVisible: Boolean, anySheetOpen: Boolean): Boolean =

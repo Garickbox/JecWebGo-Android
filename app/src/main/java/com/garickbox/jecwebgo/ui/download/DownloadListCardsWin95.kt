@@ -46,6 +46,7 @@ internal fun DownloadContentWin95(
     onHistoryLongPress: (IntOffset, DownloadedItem) -> Unit = { _, _ -> }
 ) {
     val listState = rememberLazyListState()
+    var confirmClear by remember { mutableStateOf(false) }
 
     LazyColumn(
         state = listState,
@@ -59,7 +60,19 @@ internal fun DownloadContentWin95(
                     count = if (state.active != null) "1" else "0",
                     extra = state.active?.let {
                         if (it.status == DownloadItem.Status.PAUSED) "⏸"
-                        else Helpers.formatSpeed(it.speedBps)
+                        else {
+                            val sp = Helpers.formatSpeed(it.speedBps)
+                            val rem = it.totalBytes - it.downloadedBytes
+                            if (it.speedBps > 0L && rem > 0L) {
+                                val sec = rem / it.speedBps
+                                val eta = when {
+                                    sec >= 3600 -> "~${sec / 3600}ч"
+                                    sec >= 60 -> "~${sec / 60}мин"
+                                    else -> "~${sec}с"
+                                }
+                                "$sp · $eta"
+                            } else sp
+                        }
                     } ?: "",
                     collapsed = "active" in state.collapsedSections,
                     onClick = { vm.toggleSection("active") }
@@ -166,7 +179,7 @@ internal fun DownloadContentWin95(
                     extra = if (hist.isNotEmpty()) "Очистить" else "",
                     collapsed = "history" in state.collapsedSections,
                     onClick = { vm.toggleSection("history") },
-                    onExtraClick = { if (hist.isNotEmpty()) vm.clearHistory(ctx) }
+                    onExtraClick = { if (hist.isNotEmpty()) confirmClear = true }
                 )
             }
             if ("history" !in state.collapsedSections) {
@@ -227,6 +240,23 @@ internal fun DownloadContentWin95(
         }
 
         item(key = "spacer") { Spacer(Modifier.height(8.dp)) }
+    }
+
+    if (confirmClear) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { confirmClear = false }) {
+            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = Win95Colors.Face) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Очистить историю скачанного?", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Win95Colors.Text)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Файлы на диске не удаляются — очистится только список «Скачано».", fontSize = 12.sp, color = Win95Colors.TextDim)
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedButton(onClick = { confirmClear = false }, modifier = Modifier.weight(1f)) { Text("Отмена") }
+                        androidx.compose.material3.Button(onClick = { confirmClear = false; vm.clearHistory(ctx) }, modifier = Modifier.weight(1f)) { Text("Очистить") }
+                    }
+                }
+            }
+        }
     }
 }
 

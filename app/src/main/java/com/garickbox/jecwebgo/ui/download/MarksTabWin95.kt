@@ -25,6 +25,7 @@ import com.garickbox.jecwebgo.data.store.Bookmark
 import com.garickbox.jecwebgo.data.store.BookmarkStore
 import com.garickbox.jecwebgo.ui.common.DownloadFromMagnetFlow
 import com.garickbox.jecwebgo.ui.common.PlayActions
+import com.garickbox.jecwebgo.ui.common.SkeletonList
 import com.garickbox.jecwebgo.ui.common.win95.win95Bevel
 import com.garickbox.jecwebgo.ui.theme.Win95Colors
 import kotlinx.coroutines.launch
@@ -63,7 +64,24 @@ fun MarksTabWin95(
         DownloadFromMagnetFlow(m, downloadTitle, onDismiss = { downloadMagnet = null })
     }
 
-    if (loading) return
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { confirmClear = false }) {
+            androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = Win95Colors.Face) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Очистить все метки?", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Win95Colors.Text)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Список избранных тайтлов будет очищен безвозвратно.", fontSize = 12.sp, color = Win95Colors.TextDim)
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedButton(onClick = { confirmClear = false }, modifier = Modifier.weight(1f)) { Text("Отмена") }
+                        androidx.compose.material3.Button(onClick = { confirmClear = false; scope.launch { BookmarkStore.clear(ctx); reload() } }, modifier = Modifier.weight(1f)) { Text("Очистить") }
+                    }
+                }
+            }
+        }
+    }
+    if (loading) { SkeletonList(); return }
 
     Column(Modifier.fillMaxSize().background(Win95Colors.Face)) {
         Row(
@@ -93,7 +111,7 @@ fun MarksTabWin95(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {
-                            scope.launch { BookmarkStore.clear(ctx); reload() }
+                            confirmClear = true
                         }
                         .padding(4.dp)
                 )
@@ -101,7 +119,9 @@ fun MarksTabWin95(
         }
 
         if (items.isEmpty()) {
-            Box(Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Меток пока нет — добавляйте 🔖 на карточках фильмов", fontSize = 12.sp, color = Win95Colors.TextDim)
+            }
         } else {
             LazyColumn(
                 Modifier.fillMaxSize().padding(4.dp),

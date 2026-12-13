@@ -517,10 +517,13 @@ private fun TvSettingsContent(
         withContext(Dispatchers.IO) {
             diagTs = runCatching { com.garickbox.jecwebgo.domain.TorrentRepository.isAlive() }.getOrDefault(false)
             diagJr = runCatching {
-                val req = okhttp3.Request.Builder()
-                    .url("https://jac.red/api/v1.0/torrents?search=jecwebprobe99")
-                    .build()
-                com.garickbox.jecwebgo.data.network.HttpClient.probeClient.newCall(req).execute().use { it.code in 200..299 }
+                // Достижимость != авторизация: 401 от живого jac.red без ключа — не «мёртв»
+                val st = runCatching { com.garickbox.jecwebgo.data.store.SettingsStore.load(ctx) }.getOrNull()
+                val base = st?.jacred_base_url?.trim()?.trimEnd('/')?.ifBlank { "https://jac.red" } ?: "https://jac.red"
+                val key = st?.jacred_api_key.orEmpty()
+                val url = "$base/api/v1.0/torrents?search=jecwebprobe99" + if (key.isNotBlank()) "&apikey=$key" else ""
+                val req = okhttp3.Request.Builder().url(url).build()
+                com.garickbox.jecwebgo.data.network.HttpClient.probeClient.newCall(req).execute().use { it.code < 500 }
             }.getOrDefault(false)
             diagImg = runCatching {
                 val req = okhttp3.Request.Builder()

@@ -252,6 +252,23 @@ private fun PlayerScreenImpl(
     var audioTracks by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
     var subTracks by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
     var seriesList by remember { mutableStateOf<List<TorrentFile>>(emptyList()) }
+
+    suspend fun loadSeriesList(): List<TorrentFile> {
+        if (hash.isBlank()) return emptyList()
+        return try {
+            val files = TorrentRepository.getFiles(hash)
+                .filter {
+                    val ext = it.path.substringAfterLast(".", "").lowercase()
+                    ext in setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
+                }
+                .sortedBy { it.path }
+            seriesList = files
+            files
+        } catch (e: Exception) {
+            android.util.Log.e("JecWeb", "loadSeriesList fail: ${e.message}")
+            emptyList()
+        }
+    }
     var loadingSeries by remember { mutableStateOf(false) }
     var firstFrameReady by remember { mutableStateOf(false) }
     var bufferingPct by remember { mutableIntStateOf(0) }
@@ -265,6 +282,16 @@ private fun PlayerScreenImpl(
     var userSelectedAudio by remember { mutableStateOf(false) }
     var userSelectedSubs by remember { mutableStateOf(false) }
     var preferredAudioName by remember { mutableStateOf("") }
+    var audioDelayPrefMs by remember { mutableLongStateOf(0L) }
+    var spuDelayPrefMs by remember { mutableLongStateOf(0L) }
+    // Снапшот состояния для scale-reload субтитров: reloadKey++ без смены URL не должен
+    // сбрасывать выбранные дорожки, скорость и позицию (выставляются в onScaleCommitted).
+    var pendingRestorePos by remember { mutableLongStateOf(0L) }
+    var pendingRestoreRate by remember { mutableFloatStateOf(1.0f) }
+    var pendingRestoreSpu by remember { mutableIntStateOf(-1) }
+    var pendingRestoreAudio by remember { mutableIntStateOf(-1) }
+    var pendingRestoreSubs by remember { mutableStateOf(false) }
+    var pendingRestoreAudioSel by remember { mutableStateOf(false) }
     var watchedEpisodes by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var dismissedNextForIdx by remember { mutableIntStateOf(-1) }
     var tracksLoadedOnce by remember { mutableStateOf(false) }
@@ -460,17 +487,16 @@ private fun PlayerScreenImpl(
                     bufferingPct = 0
                     PendingPlayer.setPlaying(true)
                     activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    // Скорость переживает паузу: повторно применяем выбранную пользователем
+                    if (playbackRate != 1.0f) runCatching { mediaPlayer.rate = playbackRate }
                     android.util.Log.d("JecWeb", "VLC Playing")
                 }
                 MediaPlayer.Event.Paused -> {
                     isPlaying = false
                     PendingPlayer.setPlaying(false)
                     activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    if (playbackRate != 1.0f) {
-                        mediaPlayer.rate = 1.0f
-                        playbackRate = 1.0f
-                        android.util.Log.d("JecWeb", "VLC rate reset to 1.0 after pause")
-                    }
+                    // Скорость НЕ сбрасываем на паузе: выбранная пользователем скорость —
+                    // липкая, применится заново в событии Playing.
                 }
                 MediaPlayer.Event.Stopped -> {
                     isPlaying = false
@@ -486,6 +512,10 @@ private fun PlayerScreenImpl(
                         return@EventListener
                     }
                     scope.launch(Dispatchers.Main) {
+                        if (seriesList.size <= 1 && hash.isNotBlank()) {
+                            // Префетч серий ранее мог упасть — пробуем ещё раз перед выходом
+                            loadSeriesList()
+                        }
                         if (seriesList.size > 1) {
                             val idx = seriesList.indexOfFirst { it.id == currentIdx }
                             val next = seriesList.getOrNull(idx + 1)
@@ -511,6 +541,12 @@ private fun PlayerScreenImpl(
                     if (t > 100 && !firstFrameReady) {
                         firstFrameReady = true
                         android.util.Log.d("JecWeb", "VLC firstFrameReady at ${t}ms")
+                        // Scale-reload: возвращаемся на позицию до перезагрузки субтитров
+                        if (pendingRestorePos > 0L) {
+                            runCatching { mediaPlayer.time = pendingRestorePos }
+                            position = pendingRestorePos
+                            pendingRestorePos = 0L
+                        }
                     }
                     if (bufferingPct != 0) bufferingPct = 0
                     val nearEnd = duration > 0L && duration - t <= 35_000L
@@ -626,11 +662,25 @@ private fun PlayerScreenImpl(
             android.util.Log.d("JecWeb", "sleep timer off")
             return
         }
-        val ms = if (toEnd) (duration - position).coerceAtLeast(0L) else minutes * 60_000L
+        // "До конца": без wall-clock — seek назад после установки не должен срабатывать раньше конца.
+        // Фактический конец ловит EndReached по флагу stopAtFileEnd; wakeLock держим с запасом.
+        if (toEnd) {
+            val remMs = (duration - position).coerceAtLeast(0L)
+            sleepTimerEndMs = 0L
+            sleepTimerMinutes = -1
+            stopAtFileEnd = true
+            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JecWeb:SleepTimer").apply {
+                setReferenceCounted(false)
+                acquire(remMs + 120_000L)
+            }
+            android.util.Log.d("JecWeb", "sleep timer: toEnd=true remMs=$remMs")
+            return
+        }
+        val ms = minutes * 60_000L
         if (ms <= 0) return
         sleepTimerEndMs = System.currentTimeMillis() + ms
-        sleepTimerMinutes = if (toEnd) -1 else minutes
-        stopAtFileEnd = toEnd
+        sleepTimerMinutes = minutes
+        stopAtFileEnd = false
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JecWeb:SleepTimer").apply {
             setReferenceCounted(false)
             acquire(ms + 120_000L)
@@ -639,6 +689,13 @@ private fun PlayerScreenImpl(
     }
 
     fun selectSeriesFile(f: TorrentFile) {
+        // Снапшот scale-reload не должен переноситься на чужую серию
+        pendingRestorePos = 0L
+        pendingRestoreSpu = -1
+        pendingRestoreAudio = -1
+        pendingRestoreRate = 1.0f
+        pendingRestoreSubs = false
+        pendingRestoreAudioSel = false
         val fName = f.path.substringAfterLast("/")
         isSeriesTransition = true
         currentFileName = fName
@@ -711,13 +768,18 @@ private fun PlayerScreenImpl(
         position = 0L
         duration = 0L
         bufferingPct = 0
-        playbackRate = 1.0f
+        // При scale-reload pendingRestore* выставлены в onScaleCommitted — уважаем их;
+        // для обычной загрузки/смены серии они в дефолтах (1.0f/false), поведение прежнее.
+        playbackRate = pendingRestoreRate
         vlcErrorCount = 0
         preloadedNextFor = -1L
         dismissedNextForIdx = -1
-        userSelectedAudio = false
-        userSelectedSubs = false
+        userSelectedAudio = pendingRestoreAudioSel
+        userSelectedSubs = pendingRestoreSubs
         tracksLoadedOnce = false
+        pendingRestoreRate = 1.0f
+        pendingRestoreAudioSel = false
+        pendingRestoreSubs = false
 
         val isLocal = currentUrl.startsWith("content://") || currentUrl.startsWith("file://")
         val isAvi = currentFileName.endsWith(".avi", ignoreCase = true)
@@ -791,17 +853,8 @@ private fun PlayerScreenImpl(
 
         if (hash.isNotBlank() && seriesList.isEmpty()) {
             scope.launch {
-                try {
-                    seriesList = TorrentRepository.getFiles(hash)
-                        .filter {
-                            val ext = it.path.substringAfterLast(".", "").lowercase()
-                            ext in setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
-                        }
-                        .sortedBy { it.path }
-                    android.util.Log.d("JecWeb", "prefetch seriesList=${seriesList.size}")
-                } catch (e: Exception) {
-                    android.util.Log.e("JecWeb", "prefetch err: ${e.message}")
-                }
+                loadSeriesList()
+                android.util.Log.d("JecWeb", "prefetch seriesList=${seriesList.size}")
             }
         }
 
@@ -844,9 +897,9 @@ private fun PlayerScreenImpl(
         }
     }
 
-    LaunchedEffect(controlsVisible, keyActivityNonce, anySheetOpen, isPlaying) {
+    LaunchedEffect(controlsVisible, keyActivityNonce, anySheetOpen, isPlaying, bufferingPct in 1..99) {
         if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen)) {
-            delay(PlayerOverlayPolicy.autoHideTimeoutMs(isTv, isPlaying))
+            delay(PlayerOverlayPolicy.autoHideTimeoutMs(isTv, isPlaying, bufferingPct in 1..99))
             if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen)) {
                 controlsVisible = false
             }
@@ -963,6 +1016,19 @@ private fun PlayerScreenImpl(
                 .filter { it.id >= 0 }
                 .map { it.id to (it.name ?: "Субтитры ${it.id}") }
 
+            // Восстановление дорожек после scale-reload субтитров
+            if (pendingRestoreAudio >= 0) {
+                runCatching { mediaPlayer.audioTrack = pendingRestoreAudio }
+                pendingRestoreAudio = -1
+            }
+            if (pendingRestoreSpu >= 0) {
+                runCatching { mediaPlayer.spuTrack = pendingRestoreSpu }
+                pendingRestoreSpu = -1
+            }
+            // Липсинк-задержки из прошлого просмотра этой раздачи
+            if (audioDelayPrefMs != 0L) runCatching { mediaPlayer.setAudioDelay(audioDelayPrefMs * 1000L) }
+            if (spuDelayPrefMs != 0L) runCatching { mediaPlayer.setSpuDelay(spuDelayPrefMs * 1000L) }
+
             val settings = try { SettingsStore.load(context) } catch (_: Exception) { null }
             val autoRusAudio = settings?.auto_russian_audio ?: true
             val autoRusSubs = settings?.auto_russian_subs ?: false
@@ -971,6 +1037,13 @@ private fun PlayerScreenImpl(
             if (preferredAudioName.isBlank() && (hash.isNotBlank() || localKey.isNotBlank())) {
                 val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
                 preferredAudioName = runCatching { PlayLogStore.findMatch(context, logMagnet, hash)?.audioPref }.getOrNull().orEmpty()
+            }
+            if ((hash.isNotBlank() || localKey.isNotBlank()) && audioDelayPrefMs == 0L && spuDelayPrefMs == 0L) {
+                val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                runCatching { PlayLogStore.findMatch(context, lm, hash) }.getOrNull()?.let { e ->
+                    audioDelayPrefMs = e.audioDelayMs
+                    spuDelayPrefMs = e.spuDelayMs
+                }
             }
 
             if (!userSelectedAudio && audioTracks.isNotEmpty()) {
@@ -1002,7 +1075,9 @@ private fun PlayerScreenImpl(
                 }
             }
 
-            tracksLoadedOnce = true
+            // Не помечаем загруженными, если треки ещё пустые: эффект перезапустится
+            // по isPlaying/открытию шита и перечитает.
+            if (audioTracks.isNotEmpty() || subTracks.isNotEmpty()) tracksLoadedOnce = true
             if (!autoRusSubs && !userSelectedSubs) {
                 delay(1500)
                 if (!userSelectedSubs && mediaPlayer.spuTrack != -1) {
@@ -1018,18 +1093,14 @@ private fun PlayerScreenImpl(
             context.toast("Нет данных о сериях")
             return
         }
+        audioSheet = false; subSheet = false; speedMenuSheet = false
+        aspectMenuSheet = false; sleepSheet = false
         loadingSeries = true
         seriesSheet = true
         scope.launch {
             try {
-                val files = TorrentRepository.getFiles(hash)
-                seriesList = files.filter {
-                    val ext = it.path.substringAfterLast(".", "").lowercase()
-                    ext in setOf("mp4", "mkv", "avi", "mov", "wmv", "webm", "flv", "m4v", "ts", "m2ts")
-                }.sortedBy { it.path }
-            } catch (e: Exception) {
-                android.util.Log.e("JecWeb", "openSeriesSheet fail: ${e.message}")
-                context.toast("Ошибка загрузки серий")
+                val loaded = loadSeriesList()
+                if (loaded.isEmpty()) context.toast("Ошибка загрузки серий")
             } finally {
                 loadingSeries = false
             }
@@ -1126,10 +1197,14 @@ private fun PlayerScreenImpl(
                         true
                     }
                     AndroidKeyEvent.KEYCODE_CAPTIONS -> {
+                        audioSheet = false; seriesSheet = false; speedMenuSheet = false
+                        aspectMenuSheet = false; sleepSheet = false
                         subSheet = true
                         true
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
+                        subSheet = false; seriesSheet = false; speedMenuSheet = false
+                        aspectMenuSheet = false; sleepSheet = false
                         audioSheet = true
                         true
                     }
@@ -1195,6 +1270,7 @@ private fun PlayerScreenImpl(
             GestureHintOverlay(visible = gestureVisible, hint = gestureHint)
 
             AnimatedVisibility(
+                modifier = Modifier.fillMaxSize(),
                 visible = firstFrameReady && bufferingPct in 1..99,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(160))
@@ -1224,6 +1300,7 @@ private fun PlayerScreenImpl(
             }
 
             AnimatedVisibility(
+                modifier = Modifier.fillMaxSize(),
                 visible = controlsVisible,
                 enter = fadeIn(tween(200)),
                 exit = fadeOut(tween(160))
@@ -1245,22 +1322,24 @@ private fun PlayerScreenImpl(
                     vlcView = vlcView,
                     isTv = isTv,
                     overscanPad = overscanPad,
+                    showSeriesButton = hash.isNotBlank(),
                     onScrubActivity = { keyActivityNonce++ },
                     onBack = { exitPlayer() },
                     onPlaybackRateChange = { playbackRate = it; keyActivityNonce++ },
-                    onOpenSpeedMenu = { speedMenuSheet = true },
-                    onOpenSleepMenu = { sleepSheet = true },
+                    onOpenSpeedMenu = { audioSheet = false; subSheet = false; seriesSheet = false; aspectMenuSheet = false; sleepSheet = false; speedMenuSheet = true },
+                    onOpenSleepMenu = { audioSheet = false; subSheet = false; seriesSheet = false; speedMenuSheet = false; aspectMenuSheet = false; sleepSheet = true },
                     onAspectIndexChange = { aspectIndex = it; keyActivityNonce++ },
-                    onOpenAspectMenu = { aspectMenuSheet = true },
+                    onOpenAspectMenu = { audioSheet = false; subSheet = false; seriesSheet = false; speedMenuSheet = false; sleepSheet = false; aspectMenuSheet = true },
                     onPrevSeries = { prevSeries(); keyActivityNonce++ },
                     onNextSeries = { nextSeries(); keyActivityNonce++ },
-                    onOpenAudio = { audioSheet = true },
-                    onOpenSubs = { subSheet = true },
+                    onOpenAudio = { tracksLoadedOnce = false; subSheet = false; seriesSheet = false; speedMenuSheet = false; aspectMenuSheet = false; sleepSheet = false; audioSheet = true },
+                    onOpenSubs = { tracksLoadedOnce = false; audioSheet = false; seriesSheet = false; speedMenuSheet = false; aspectMenuSheet = false; sleepSheet = false; subSheet = true },
                     onOpenSeries = { openSeriesSheet() }
                 )
             }
 
             AnimatedVisibility(
+                modifier = Modifier.fillMaxSize(),
                 visible = showNextUp && nextEpisode != null,
                 enter = fadeIn(tween(200)),
                 exit = fadeOut(tween(160))
@@ -1383,6 +1462,11 @@ private fun PlayerScreenImpl(
                     PlayLogStore.updateAudioPref(context, logMagnet, hash, trackName)
                 }
             },
+            onAudioDelayChange = { ms ->
+                audioDelayPrefMs = ms
+                val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                scope.launch(Dispatchers.IO) { PlayLogStore.updateDelays(context, lm, hash, audioDelayMs = ms) }
+            },
             onDismiss = { audioSheet = false }
         )
     }
@@ -1398,7 +1482,21 @@ private fun PlayerScreenImpl(
             mediaPlayer = mediaPlayer,
             onSelected = { userSelectedSubs = true },
             onScaleChange = { spuTextScale = it },
-            onScaleCommitted = { reloadKey++ },
+            onScaleCommitted = {
+                // Снапшот перед reload: позиция/скорость/дорожки вернутся после перезагрузки
+                pendingRestorePos = position
+                pendingRestoreRate = playbackRate
+                pendingRestoreSpu = runCatching { mediaPlayer.spuTrack }.getOrDefault(-1)
+                pendingRestoreAudio = runCatching { mediaPlayer.audioTrack }.getOrDefault(-1)
+                pendingRestoreSubs = userSelectedSubs
+                pendingRestoreAudioSel = userSelectedAudio
+                reloadKey++
+            },
+            onSpuDelayChange = { ms ->
+                spuDelayPrefMs = ms
+                val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                scope.launch(Dispatchers.IO) { PlayLogStore.updateDelays(context, lm, hash, spuDelayMs = ms) }
+            },
             onDismiss = { subSheet = false }
         )
     }

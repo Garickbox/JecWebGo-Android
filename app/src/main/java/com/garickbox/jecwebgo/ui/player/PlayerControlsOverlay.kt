@@ -86,6 +86,7 @@ internal fun BoxScope.PlayerControlsOverlay(
     vlcView: VLCVideoLayout,
     isTv: Boolean = false,
     overscanPad: Dp = 0.dp,
+    showSeriesButton: Boolean = true,
     onScrubActivity: () -> Unit = {},
     onBack: () -> Unit,
     onPlaybackRateChange: (Float) -> Unit,
@@ -469,8 +470,10 @@ internal fun BoxScope.PlayerControlsOverlay(
                             onValueChange = { v ->
                                 isScrubbing = true
                                 scrubFraction = v
+                                onScrubActivity()
                             },
                             onValueChangeFinished = {
+                                onScrubActivity()
                                 if (duration > 0) mediaPlayer.time = (scrubFraction * duration).toLong()
                                 isScrubbing = false
                             },
@@ -578,7 +581,9 @@ internal fun BoxScope.PlayerControlsOverlay(
                         if (subTracksCount > 0) {
                             OsdPillButton(icon = Icons.Filled.Subtitles, label = "Субтитры", onClick = onOpenSubs)
                         }
-                        OsdPillButton(icon = Icons.Filled.VideoLibrary, label = "Серии", onClick = onOpenSeries)
+                        if (showSeriesButton) {
+                            OsdPillButton(icon = Icons.Filled.VideoLibrary, label = "Серии", onClick = onOpenSeries)
+                        }
                     }
                 }
             }

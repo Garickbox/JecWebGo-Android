@@ -207,7 +207,8 @@ fun HomeScreen(
     isTv: Boolean = false,
     isLowRam: Boolean = false,
     contentFocusRequester: FocusRequester? = null,
-    vm: HomeViewModel = viewModel()
+    vm: HomeViewModel = viewModel(),
+    onDetailOpenChange: (Boolean) -> Unit = {}
 ) {
     val s by vm.state.collectAsState()
     val pendingPlayer by PendingPlayer.data.collectAsState()
@@ -231,6 +232,8 @@ fun HomeScreen(
     var bookmarks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
     var userDataNonce by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<GroupedTorrent?>(null) }
+    LaunchedEffect(selected) { onDetailOpenChange(selected != null) }
+    DisposableEffect(Unit) { onDispose { onDetailOpenChange(false) } }
 
     BackHandler(enabled = isTv && viewCatalogGrid && selected == null) {
         viewCatalogGrid = false
@@ -303,8 +306,10 @@ fun HomeScreen(
             }
         } else null
         val chosen = matchedItem ?: g.items.sortedByDescending { it.seeds }.firstOrNull() ?: return
-        val prefIdx = log?.fileIndex?.takeIf { it > 0 }
-        PlayActions.playPhone(ctx, scope, chosen.magnet, chosen.title, chosen.poster, chosen.description, preferredFileIndex = prefIdx)
+        // preferredFileIndex НЕ передаём: внутри playPhone сам найдёт серию/позицию по логу.
+        // Чужой fileIndex (раздача в группе не совпала с логом) указал бы на неверную серию
+        // и отключил авто-переход к следующей после досмотренной.
+        PlayActions.playPhone(ctx, scope, chosen.magnet, chosen.title, chosen.poster, chosen.description)
     }
 
     val continueGroups = remember(s.items, isTv, playLogs) {
@@ -374,7 +379,24 @@ fun HomeScreen(
         out
     }
 
-    val cinemaShelves = remember(s.items, isTv, continueGroups, bookmarkGroups) {
+    // ALPAC «Что вышло»: diff текущего каталога со снимком прошлого запуска (по magnet)
+    var whatsNewGroups by remember { mutableStateOf<List<GroupedTorrent>>(emptyList()) }
+    LaunchedEffect(s.items) {
+        if (s.items.isEmpty()) return@LaunchedEffect
+        val curKeys = s.items.flatMap { g -> g.items.map { it.magnet } }.toSet()
+        val f = java.io.File(ctx.filesDir, "catalog_snapshot_keys.txt")
+        val prev = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { if (f.exists()) f.readLines().toSet() else emptySet<String>() }.getOrDefault(emptySet())
+        }
+        if (prev.isNotEmpty()) {
+            whatsNewGroups = s.items.filter { g -> g.items.any { it.magnet !in prev } }.take(28)
+        }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { f.writeText(curKeys.joinToString("\n")) }
+        }
+    }
+
+    val cinemaShelves = remember(s.items, isTv, continueGroups, bookmarkGroups, whatsNewGroups) {
         if (!isTv || s.items.isEmpty()) return@remember emptyList()
         val shelves = mutableListOf<CinemaShelf>()
         if (continueGroups.isNotEmpty()) {
@@ -387,6 +409,29 @@ fun HomeScreen(
             .sortedByDescending { (it.rating * 12.0) + it.maxSeeds.coerceAtMost(200) * 0.15 }
             .take(28)
         if (popular.isNotEmpty()) shelves.add(CinemaShelf("popular", "Сейчас популярно", popular))
+
+        // ALPAC-полки: считаются из уже загруженного каталога, сервер не нужен
+        val curYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val newWithSeeds = s.items
+            .filter { (it.year.toIntOrNull() ?: 0) >= curYear - 1 && it.maxSeeds >= 5 }
+            .sortedWith(compareByDescending<GroupedTorrent> { it.year.toIntOrNull() ?: 0 }.thenByDescending { it.maxSeeds })
+            .take(28)
+        if (newWithSeeds.isNotEmpty()) shelves.add(CinemaShelf("new_seeds", "Новинки с сидами", newWithSeeds))
+
+        val topRated = s.items
+            .filter { it.rating >= 7.0 }
+            .sortedByDescending { it.rating }
+            .take(28)
+        if (topRated.isNotEmpty()) shelves.add(CinemaShelf("top_rated", "Топ по рейтингу", topRated))
+
+        if (whatsNewGroups.isNotEmpty()) shelves.add(CinemaShelf("whats_new", "Что вышло", whatsNewGroups))
+
+        // Премьеры по уже сохранённым датам следующих серий (календарь в духе ALPAC, без сервера)
+        val upcoming = s.items
+            .filter { it.nextEpisodeDate.isNotBlank() }
+            .sortedBy { it.nextEpisodeDate }
+            .take(28)
+        if (upcoming.isNotEmpty()) shelves.add(CinemaShelf("upcoming", "Скоро по сериям", upcoming))
 
         val movies = s.items.filter { it.mediaType == "movie" }.take(36)
         if (movies.isNotEmpty()) shelves.add(CinemaShelf("movies", "Фильмы", movies))
@@ -1383,6 +1428,7 @@ private fun DetailsDialog(
     val playBtnFocus = remember { FocusRequester() }
     val sortedItems = remember(g.items) { g.items.sortedByDescending { it.seeds } }
     val primaryItem = sortedItems.firstOrNull()
+    val descText = g.description.ifBlank { primaryItem?.description.orEmpty() }
 
     LaunchedEffect(Unit) {
         delay(80)
@@ -1524,7 +1570,7 @@ private fun DetailsDialog(
 
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = !isTv)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         if (isTv) {
             Box(Modifier.fillMaxSize().background(TvCinema.Bg)) {
@@ -1708,15 +1754,22 @@ private fun DetailsDialog(
                                 )
                             }
 
-                            if (g.description.isNotBlank()) {
+                            if (descText.isNotBlank()) {
                                 Spacer(Modifier.height(10.dp))
                                 Text(
-                                    text = g.description,
+                                    text = descText,
                                     color = Color(0xFFD5D9E8),
                                     fontSize = 13.sp,
                                     lineHeight = 19.sp,
-                                    maxLines = 4,
+                                    maxLines = 8,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = "Описание для этой раздачи не заполнено в каталоге",
+                                    color = TvCinema.Muted,
+                                    fontSize = 12.sp
                                 )
                             }
                             KpMetaChips(g)
@@ -1962,11 +2015,11 @@ private fun DetailsDialog(
             }
         } else {
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth().padding(8.dp)
+                shape = RoundedCornerShape(0.dp),
+                color = TvCinema.Bg,
+                modifier = Modifier.fillMaxSize()
             ) {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 580.dp)) {
+                LazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                     item(key = "header") {
                         Column(Modifier.padding(14.dp)) {
                             if (g.backdrop.isNotBlank()) {
@@ -1985,9 +2038,12 @@ private fun DetailsDialog(
                                 g.genre.takeIf { it.isNotBlank() }
                             ).joinToString(" · ")
                             if (sub.isNotBlank()) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (g.description.isNotBlank()) {
+                            if (descText.isNotBlank()) {
                                 Spacer(Modifier.height(6.dp))
-                                Text(g.description, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                Text(descText, fontSize = 12.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
+                            } else {
+                                Spacer(Modifier.height(6.dp))
+                                Text("Описание для этой раздачи не заполнено в каталоге", fontSize = 12.sp, color = TvCinema.Muted)
                             }
                             KpMetaChips(g)
                             if (g.trailer.isNotBlank()) {

@@ -28,5 +28,8 @@ class PlayerOverlayPolicyTest {
         assertEquals(4_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = false, isPlaying = true))
         assertEquals(10_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = true, isPlaying = false))
         assertEquals(10_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = false, isPlaying = false))
+        // Буферизация при "играющем" плеере — тоже 10с, панель не должна прятаться посреди загрузки
+        assertEquals(10_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = true, isPlaying = true, isBuffering = true))
+        assertEquals(10_000L, PlayerOverlayPolicy.autoHideTimeoutMs(isTv = false, isPlaying = true, isBuffering = true))
     }
 }

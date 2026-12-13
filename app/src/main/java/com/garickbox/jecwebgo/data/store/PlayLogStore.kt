@@ -23,6 +23,8 @@ data class PlayLogEntry(
     val fileIndex: Int = 0,
     val fileName: String = "",
     val audioPref: String = "",
+    val audioDelayMs: Long = 0L,
+    val spuDelayMs: Long = 0L,
     val watchedIndices: List<Int> = emptyList(),
     /** Позиции по каждой серии (fileIndex -> ms). Продолжить с места именно этой серии. */
     val episodePositions: Map<Int, Long> = emptyMap()
@@ -79,6 +81,8 @@ object PlayLogStore {
 
             val mergedMagnet = entry.magnet.ifBlank { oldMatch?.magnet.orEmpty() }
             val mergedAudio = entry.audioPref.ifBlank { oldMatch?.audioPref.orEmpty() }
+            val mergedAudioDelay = if (entry.audioDelayMs != 0L) entry.audioDelayMs else (oldMatch?.audioDelayMs ?: 0L)
+            val mergedSpuDelay = if (entry.spuDelayMs != 0L) entry.spuDelayMs else (oldMatch?.spuDelayMs ?: 0L)
             val effFileIndex = if (entry.fileIndex > 0) entry.fileIndex else (oldMatch?.fileIndex ?: 0)
             val effFileName = entry.fileName.ifBlank {
                 if (effFileIndex == (oldMatch?.fileIndex ?: 0)) oldMatch?.fileName.orEmpty() else ""
@@ -114,6 +118,8 @@ object PlayLogStore {
                 fileIndex = effFileIndex,
                 fileName = effFileName,
                 audioPref = mergedAudio,
+                audioDelayMs = mergedAudioDelay,
+                spuDelayMs = mergedSpuDelay,
                 watchedIndices = watchedSet.toList(),
                 episodePositions = posMap
             )
@@ -133,6 +139,22 @@ object PlayLogStore {
             val idx = existing.indexOfLast { matchesEntry(it, magnet, hash) }
             if (idx >= 0) {
                 existing[idx] = existing[idx].copy(audioPref = audioPref)
+                writeAtomicUnsafe(ctx, existing)
+            }
+            Unit
+        }
+    }
+
+    suspend fun updateDelays(ctx: Context, magnet: String, hash: String, audioDelayMs: Long? = null, spuDelayMs: Long? = null) = withContext(Dispatchers.IO) {
+        if (magnet.isBlank() && hash.isBlank()) return@withContext
+        mutex.withLock {
+            val existing = readUnsafe(ctx).toMutableList()
+            val idx = existing.indexOfLast { matchesEntry(it, magnet, hash) }
+            if (idx >= 0) {
+                existing[idx] = existing[idx].copy(
+                    audioDelayMs = audioDelayMs ?: existing[idx].audioDelayMs,
+                    spuDelayMs = spuDelayMs ?: existing[idx].spuDelayMs
+                )
                 writeAtomicUnsafe(ctx, existing)
             }
             Unit

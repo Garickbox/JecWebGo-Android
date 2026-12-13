@@ -83,6 +83,7 @@ internal fun AudioTrackSheet(
     audioTracks: List<Pair<Int, String>>,
     mediaPlayer: MediaPlayer,
     onSelected: (trackName: String) -> Unit,
+    onAudioDelayChange: (Long) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val firstFocus = remember { FocusRequester() }
@@ -131,6 +132,7 @@ internal fun AudioTrackSheet(
                 onClick = {
                     audioDelayMs = (audioDelayMs - 100L).coerceIn(-5000L, 5000L)
                     runCatching { mediaPlayer.setAudioDelay(audioDelayMs * 1000L) }
+                    onAudioDelayChange(audioDelayMs)
                 },
                 modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp)
@@ -139,6 +141,7 @@ internal fun AudioTrackSheet(
                 onClick = {
                     audioDelayMs = 0L
                     runCatching { mediaPlayer.setAudioDelay(0L) }
+                    onAudioDelayChange(0L)
                 },
                 modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp)
@@ -147,6 +150,7 @@ internal fun AudioTrackSheet(
                 onClick = {
                     audioDelayMs = (audioDelayMs + 100L).coerceIn(-5000L, 5000L)
                     runCatching { mediaPlayer.setAudioDelay(audioDelayMs * 1000L) }
+                    onAudioDelayChange(audioDelayMs)
                 },
                 modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp)
@@ -171,6 +175,7 @@ internal fun SubtitleTrackSheet(
     onSelected: () -> Unit,
     onScaleChange: (Float) -> Unit,
     onScaleCommitted: () -> Unit,
+    onSpuDelayChange: (Long) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val firstFocus = remember { FocusRequester() }
@@ -258,6 +263,7 @@ internal fun SubtitleTrackSheet(
                 onClick = {
                     spuDelayMs = (spuDelayMs - 100L).coerceIn(-10000L, 10000L)
                     runCatching { mediaPlayer.setSpuDelay(spuDelayMs * 1000L) }
+                    onSpuDelayChange(spuDelayMs)
                 },
                 modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp)
@@ -266,6 +272,7 @@ internal fun SubtitleTrackSheet(
                 onClick = {
                     spuDelayMs = 0L
                     runCatching { mediaPlayer.setSpuDelay(0L) }
+                    onSpuDelayChange(0L)
                 },
                 modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp)
@@ -274,6 +281,7 @@ internal fun SubtitleTrackSheet(
                 onClick = {
                     spuDelayMs = (spuDelayMs + 100L).coerceIn(-10000L, 10000L)
                     runCatching { mediaPlayer.setSpuDelay(spuDelayMs * 1000L) }
+                    onSpuDelayChange(spuDelayMs)
                 },
                 modifier = Modifier.height(34.dp).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp)
