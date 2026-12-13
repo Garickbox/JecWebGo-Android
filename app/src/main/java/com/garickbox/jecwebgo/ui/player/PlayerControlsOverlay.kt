@@ -136,11 +136,13 @@ internal fun BoxScope.PlayerControlsOverlay(
         }
     }
 
+    // Единая колонка на весь экран: шапка сверху, капсула перемотки снизу.
+    // (align внутри AnimatedVisibility ненадёжен — раскладка только через Column+weight)
+    Column(Modifier.fillMaxSize()) {
     // Мягкий верхний scrim + минималистичная шапка
     Box(
         Modifier
             .fillMaxWidth()
-            .align(Alignment.TopCenter)
             .background(TopOsdScrim)
             .padding(top = overscanPad, start = overscanPad, end = overscanPad)
             .padding(horizontal = 20.dp, vertical = 14.dp)
@@ -266,10 +268,10 @@ internal fun BoxScope.PlayerControlsOverlay(
     }
 
     // Чистый кадр в центре: лёгкий индикатор только при паузе
+    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
     if (!isPlaying) {
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
                 .size(64.dp)
                 .clip(CircleShape)
                 .background(Color(0xA60E111B)),
@@ -278,12 +280,12 @@ internal fun BoxScope.PlayerControlsOverlay(
             Icon(Icons.Filled.PlayArrow, contentDescription = "Пауза", tint = Color.White, modifier = Modifier.size(38.dp))
         }
     }
+    }
 
     // Мягкий нижний scrim + парящая стеклянная капсула ALPAC (.panel)
     Column(
         Modifier
             .fillMaxWidth()
-            .align(Alignment.BottomCenter)
             .background(BottomOsdScrim)
             .padding(
                 bottom = overscanPad + 14.dp,
@@ -588,6 +590,7 @@ internal fun BoxScope.PlayerControlsOverlay(
                 }
             }
         }
+    }
     }
 }
 
