@@ -129,6 +129,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     description = withDesc.description,
                     director = withDesc.director,
                     actors = withDesc.actors,
+                    slogan = list.firstOrNull { it.slogan.isNotBlank() }?.slogan.orEmpty(),
+                    duration = list.maxOfOrNull { it.duration } ?: 0,
+                    ageRating = list.firstOrNull { it.age_rating.isNotBlank() }?.age_rating.orEmpty(),
+                    countries = list.firstOrNull { it.countries.isNotBlank() }?.countries.orEmpty(),
+                    ratingImdb = list.maxOfOrNull { it.rating_imdb } ?: 0.0,
                     mediaType = mediaType(withPoster.category),
                     items = list.sortedByDescending { it.seeds }
                 )

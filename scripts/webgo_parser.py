@@ -260,6 +260,9 @@ async def fetch_kp_batch(session,kp_ids):
                     if data.get('nameRu'): fields['title'] = data['nameRu'] or data.get('nameOriginal')
                     if data.get('year'): fields['year'] = str(data['year'])
                     if data.get('ratingKinopoisk'): fields['rating'] = float(data['ratingKinopoisk'])
+                    if data.get('ratingImdb'):
+                        try: fields['rating_imdb'] = float(data['ratingImdb'])
+                        except: pass
                     if data.get('posterUrl'): fields['poster'] = data['posterUrl']
                     if data.get('genres'): fields['genre'] = ', '.join([g['genre'] for g in data['genres']])
                     if data.get('description'): fields['description'] = data['description']

@@ -48,7 +48,12 @@ data class TorrentItem(
     val kp_id: String = "",
     val category: String = "",
     val director: String = "",
-    val actors: String = ""
+    val actors: String = "",
+    val slogan: String = "",
+    val duration: Int = 0,
+    val age_rating: String = "",
+    val countries: String = "",
+    @Serializable(with = DoubleOrEmptySerializer::class) val rating_imdb: Double = 0.0
 )
 
 @Serializable

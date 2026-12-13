@@ -13,6 +13,11 @@ data class GroupedTorrent(
     val director: String,
     val actors: String,
     val mediaType: String = "movie",
+    val slogan: String = "",
+    val duration: Int = 0,
+    val ageRating: String = "",
+    val countries: String = "",
+    val ratingImdb: Double = 0.0,
     val items: List<TorrentItem>
 ) {
     val count: Int get() = items.size

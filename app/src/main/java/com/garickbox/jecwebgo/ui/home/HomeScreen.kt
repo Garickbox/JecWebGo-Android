@@ -146,6 +146,39 @@ private fun formatResumeMmSs(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 
+/** Мягкая строка метаданных КиноПоиска: слоган + чипы (возраст, хронометраж, IMDb, страны). */
+@Composable
+private fun KpMetaChips(g: GroupedTorrent) {
+    val chips = buildList {
+        if (g.ageRating.isNotBlank()) add(g.ageRating.trim().removePrefix("age").trim())
+        if (g.duration > 0) add(if (g.duration >= 60) "${g.duration / 60} ч ${g.duration % 60} мин" else "${g.duration} мин")
+        if (g.ratingImdb > 0.0) add("IMDb %.1f".format(g.ratingImdb))
+        if (g.countries.isNotBlank()) add(g.countries)
+    }
+    if (chips.isEmpty() && g.slogan.isBlank()) return
+    Spacer(Modifier.height(6.dp))
+    if (g.slogan.isNotBlank()) {
+        Text(
+            text = g.slogan,
+            fontSize = 12.sp,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    if (chips.isNotEmpty()) {
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            chips.forEach { chip ->
+                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Text(chip, Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
 private fun mediaTypeLabel(mediaType: String): String = when (mediaType) {
     "serial" -> "СЕРИАЛ"
     "anime" -> "АНИМЕ"
@@ -965,6 +998,7 @@ private fun TvCinemaHeroBanner(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                KpMetaChips(g)
             }
 
             val downPropMod = if (downFocusRequester != null) {
@@ -1649,6 +1683,7 @@ private fun DetailsDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            KpMetaChips(g)
 
                             Spacer(Modifier.height(16.dp))
                             Row(
@@ -1909,6 +1944,7 @@ private fun DetailsDialog(
                                 Spacer(Modifier.height(6.dp))
                                 Text(g.description, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                             }
+                            KpMetaChips(g)
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick = { onSearch(g.cleanTitle) }, modifier = Modifier.fillMaxWidth()) {
                                 Text("🔍 Искать другие раздачи")
