@@ -25,8 +25,18 @@ class SearchViewModel(app: android.app.Application) : androidx.lifecycle.Android
             _state.value = _state.value.copy(loading = true, error = null, items = emptyList())
             try {
                 com.garickbox.jecwebgo.data.store.HistoryStore.add(getApplication<android.app.Application>(), q, 50)
-                val r = SearchRepository.jacred(q)
-                _state.value = _state.value.copy(loading = false, items = r)
+                val st = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.garickbox.jecwebgo.data.store.SettingsStore.load(getApplication<android.app.Application>())
+                }
+                var jacredError: String? = null
+                var r: List<SearchItem> = try {
+                    SearchRepository.jacred(q, apiKey = st.jacred_api_key, baseUrl = st.jacred_base_url)
+                } catch (e: Exception) { jacredError = e.message; emptyList() }
+                if (r.isEmpty()) {
+                    // JacRed недоступен/пуст — безключевой фолбэк apibay.org
+                    try { r = SearchRepository.apibay(q) } catch (_: Exception) { /* оставим ошибку JacRed */ }
+                }
+                _state.value = _state.value.copy(loading = false, items = r, error = if (r.isEmpty()) jacredError else null)
             } catch (e: Exception) {
                 _state.value = _state.value.copy(loading = false, error = e.message ?: "error")
             }

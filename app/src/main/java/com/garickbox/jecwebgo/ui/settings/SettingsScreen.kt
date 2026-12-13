@@ -61,6 +61,8 @@ fun SettingsScreen(
     var historyLimitText by remember { mutableStateOf(s.history_limit.toString()) }
     var playLogLimitText by remember { mutableStateOf(s.play_log_limit.toString()) }
     var tvIpText by remember { mutableStateOf(s.tv_ip) }
+    var jacredBaseText by remember { mutableStateOf(s.jacred_base_url) }
+    var jacredKeyText by remember { mutableStateOf(s.jacred_api_key) }
     val localIp = remember { TvSupport.localLanIp() }
     var dbCount by remember { mutableIntStateOf(0) }
     var dbLastUpdate by remember { mutableStateOf("—") }
@@ -82,7 +84,9 @@ fun SettingsScreen(
         val updated = s.copy(
             history_limit = historyLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.history_limit,
             play_log_limit = playLogLimitText.toIntOrNull()?.coerceIn(1, 500) ?: s.play_log_limit,
-            tv_ip = tvIpText.ifBlank { s.tv_ip }
+            tv_ip = tvIpText.ifBlank { s.tv_ip },
+            jacred_base_url = jacredBaseText.trim().trimEnd('/').ifBlank { s.jacred_base_url },
+            jacred_api_key = jacredKeyText.trim()
         )
         SettingsStore.save(ctx, updated)
         ctx.toast("Сохранено")
@@ -215,6 +219,32 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                    }
+                }
+
+                item(key = "sec_jacred") {
+                    SettingSection("🔍 JacRed (поиск торрентов)") {
+                        SettingRow {
+                            Box(Modifier.width(140.dp)) {
+                                SettingLabel("Инстанс JacRed")
+                            }
+                            Win95TextField(
+                                value = jacredBaseText,
+                                onValueChange = { jacredBaseText = it },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        SettingRow {
+                            Box(Modifier.width(140.dp)) {
+                                SettingLabel("API-ключ JacRed")
+                            }
+                            Win95TextField(
+                                value = jacredKeyText,
+                                onValueChange = { jacredKeyText = it },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        SettingLabel("Публичный jac.red с v4 требует ключ администратора инстанса. Поднимите свой JacRed (Docker, sync базы) и укажите адрес и свой ключ. Если инстанс недоступен, поиск подстрахуется открытым apibay.org.")
                     }
                 }
 

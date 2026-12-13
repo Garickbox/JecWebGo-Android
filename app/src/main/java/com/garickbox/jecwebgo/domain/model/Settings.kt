@@ -21,5 +21,7 @@ import kotlinx.serialization.Serializable
     val tv_cast_kind: String = "",
     val tv_dlna_control_url: String = "",
     val tv_dlna_name: String = "",
-    val tv_instant_cast: Boolean = true
+    val tv_instant_cast: Boolean = true,
+    val jacred_base_url: String = "https://jac.red",
+    val jacred_api_key: String = ""
 )

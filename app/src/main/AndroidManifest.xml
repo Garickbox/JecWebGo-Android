@@ -20,7 +20,7 @@
         android:banner="@drawable/tv_banner"
         android:name=".JecWebApp"
         android:allowBackup="false"
-        android:label="JecWeb Go"
+        android:label="@string/app_name"
         android:theme="@style/Theme.JecWebGo"
         android:usesCleartextTraffic="true"
         android:largeHeap="true"

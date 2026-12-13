@@ -8,11 +8,8 @@ tmdb_movies.json
 posters_tmdb/
 scripts/meta.json
 
-# Gradle — локально в Termux (в репо не нужны, CI использует setup-gradle)
+# Gradle — Wrapper закоммичен в репо: ./gradlew работает локально и в CI одинаково
 .gradle/
-gradlew
-gradlew.bat
-gradle/wrapper/
 build/
 app/build/
 .kotlin/

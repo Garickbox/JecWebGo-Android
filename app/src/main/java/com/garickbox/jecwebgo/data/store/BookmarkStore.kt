@@ -1,6 +1,7 @@
 package com.garickbox.jecwebgo.data.store
 
 import android.content.Context
+import android.util.Log
 import com.garickbox.jecwebgo.domain.model.SearchItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -72,7 +73,7 @@ object BookmarkStore {
 
     suspend fun clear(ctx: Context) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            try { writeAtomicUnsafe(ctx, emptyList()) } catch (_: Exception) {}
+            try { writeAtomicUnsafe(ctx, emptyList()) } catch (e: Exception) { Log.w("BookmarkStore", "clear failed: ${e.message}") }
             Unit
         }
     }

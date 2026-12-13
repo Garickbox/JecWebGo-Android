@@ -173,11 +173,11 @@ object TorrentRepository {
     }
 
     suspend fun stop(hash: String): Unit = withContext(Dispatchers.IO) {
-        try { post(buildJsonObject { put("action", "stop"); put("link", hash) }.toString()); Unit } catch (_: Exception) {}
+        try { post(buildJsonObject { put("action", "stop"); put("link", hash) }.toString()); Unit } catch (e: Exception) { android.util.Log.w("JecWeb", "stop failed: ${e.message}"); Unit }
     }
 
     suspend fun rem(hash: String): Unit = withContext(Dispatchers.IO) {
-        try { post(buildJsonObject { put("action", "rem"); put("hash", hash) }.toString()); Unit } catch (_: Exception) {}
+        try { post(buildJsonObject { put("action", "rem"); put("hash", hash) }.toString()); Unit } catch (e: Exception) { android.util.Log.w("JecWeb", "rem failed: ${e.message}"); Unit }
     }
 
     fun isAlive(): Boolean = try {
@@ -212,7 +212,7 @@ object TorrentRepository {
                     val e = s + chunkBytes - 1
                     val r = Request.Builder().url(url).header("Range", "bytes=$s-$e").build()
                     HttpClient.downloadClient.newCall(r).execute().use { it.body?.bytes() }
-                } catch (_: Exception) {}
+                } catch (e: Exception) { android.util.Log.w("JecWeb", "preloadFile chunk err: ${e.message}"); null }
             }
         }
         jobs.forEach { it.await() }
@@ -228,7 +228,7 @@ object TorrentRepository {
                     val e = s + chunkBytes - 1
                     val r = Request.Builder().url(url).header("Range", "bytes=$s-$e").build()
                     HttpClient.downloadClient.newCall(r).execute().use { it.body?.bytes() }
-                } catch (_: Exception) {}
+                } catch (e: Exception) { android.util.Log.w("JecWeb", "preload chunk err: ${e.message}"); null }
             }
         }
         jobs.forEach { it.await() }
@@ -265,7 +265,7 @@ object TorrentRepository {
                     }
                     if (got >= 32768) return@withContext true
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { android.util.Log.w("JecWeb", "waitReadyWarm poll err: ${e.message}") }
             val rem = deadline - System.currentTimeMillis()
             if (rem <= 0L) break
             delay(minOf(350L, rem))
@@ -308,7 +308,7 @@ object TorrentRepository {
                     android.util.Log.d("JecWeb", "waitReady: OK stat=$stat")
                     return@withContext true
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) { android.util.Log.w("JecWeb", "waitReady poll err: ${e.message}") }
             delay(1500L)
         }
         false

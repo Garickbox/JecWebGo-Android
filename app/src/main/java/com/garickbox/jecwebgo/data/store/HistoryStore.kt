@@ -1,6 +1,7 @@
 package com.garickbox.jecwebgo.data.store
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,7 +57,7 @@ object HistoryStore {
 
     suspend fun clear(ctx: Context) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            try { writeAtomicUnsafe(ctx, emptyList()) } catch (_: Exception) {}
+            try { writeAtomicUnsafe(ctx, emptyList()) } catch (e: Exception) { Log.w("HistoryStore", "clear failed: ${e.message}") }
             Unit
         }
     }
