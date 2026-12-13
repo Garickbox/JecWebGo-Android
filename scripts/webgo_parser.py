@@ -53,7 +53,10 @@ def load_db():
     with open(DB_FILE,'r',encoding='utf-8') as f: return json.load(f)
 
 def save_db(items):
-    with open(DB_FILE,'w',encoding='utf-8') as f: json.dump(items,f,ensure_ascii=False,indent=2)
+    # В продовый JSON не пишем служебные поля парсера (_delete, _rutor_year) и url/source:
+    # приложению они не нужны (модель TorrentItem их не содержит), а раздувают файл.
+    clean = [{k: v for k, v in it.items() if not k.startswith('_') and k not in ('url', 'source')} for it in items]
+    with open(DB_FILE,'w',encoding='utf-8') as f: json.dump(clean,f,ensure_ascii=False,indent=2)
 
 def save_meta():
     try:
@@ -134,10 +137,11 @@ async def parse_topic(session,url):
         pass
     return details
 
-async def process_section(session,cat_id,cat_name,existing_map):
+async def process_section(session,cat_id,cat_name,existing_map,db):
+    # db — ОБЩИЙ список на весь прогон: раньше каждая секция грузила свою копию load_db(),
+    # обновляла сиды в ней, и обновления терялись (в файл писал только run_parser).
     new_items = []
     sem = asyncio.Semaphore(CONCURRENT_TOPICS)
-    db = load_db()
     for page in range(PAGES):
         url = f"{BASE_LIST}/{page}/{cat_id}/0/2"
         print(f"   📡 {url}")
@@ -154,7 +158,7 @@ async def process_section(session,cat_id,cat_name,existing_map):
                 magnet = mag_el['href']
                 ih = info_hash(magnet)
                 if not ih: continue
-                seeds = 0; leeches = 0
+                seeds = None; leeches = None  # None = не распарсилось, старое значение не трогаем
                 try:
                     seeds_el = row.find('span',class_='green')
                     if seeds_el and seeds_el.text.strip().isdigit():
@@ -167,11 +171,16 @@ async def process_section(session,cat_id,cat_name,existing_map):
                 except: pass
                 if ih in existing_map:
                     idx = existing_map[ih]
-                    record = db[idx]
-                    record['seeds'] = seeds
-                    record['leeches'] = leeches
-                    record['_delete'] = (seeds<=MAX_SEEDS_DELETE and leeches<=MAX_LEECHES_DELETE)
+                    if 0 <= idx < len(db):
+                        record = db[idx]
+                        # Мёрж без затирания: параллельные секции не перебивают друг друга нулями
+                        if seeds is not None:
+                            record['seeds'] = max(record.get('seeds', 0) or 0, seeds)
+                        if leeches is not None:
+                            record['leeches'] = max(record.get('leeches', 0) or 0, leeches)
+                        record['_delete'] = ((record.get('seeds', 0) or 0) <= MAX_SEEDS_DELETE and (record.get('leeches', 0) or 0) <= MAX_LEECHES_DELETE)
                     continue
+                seeds = seeds or 0; leeches = leeches or 0
                 if seeds < MIN_SEEDS_ADD and leeches < MIN_LEECHES_ADD:
                     continue
                 title_el = row.find('a',href=re.compile(r'/torrent/'))
@@ -199,8 +208,9 @@ async def process_section(session,cat_id,cat_name,existing_map):
             results = await asyncio.gather(*tasks)
             for item in results:
                 if item and info_hash(item['magnet']) not in existing_map:
+                    db.append(item)
+                    existing_map[info_hash(item['magnet'])] = len(db)-1
                     new_items.append(item)
-                    existing_map[info_hash(item['magnet'])] = len(db)+len(new_items)-1
                     print(f"      ✅ {item['title'][:60]} ({item['seeds']} сидов)")
         await asyncio.sleep(0.1)
     return new_items
@@ -222,22 +232,17 @@ async def run_parser():
         sem = asyncio.Semaphore(CONCURRENT_SECTIONS)
         async def worker(cid,cname):
             try:
-                async with sem: return await process_section(session,cid,cname,existing_map)
+                async with sem: return await process_section(session,cid,cname,existing_map,db)
             except Exception as e:
                 print(f"   ❌ {cname}: {e}"); return 0
         results = await asyncio.gather(*[worker(cid,cname) for cid,cname in SECTIONS.items()])
-    all_new = []
-    for r in results:
-        if isinstance(r, list): all_new.extend(r)
-    db2 = load_db()
-    exist = {info_hash(it['magnet']): i for i,it in enumerate(db2) if it.get('magnet')}
-    for item in all_new:
-        h = info_hash(item['magnet'])
-        if h and h not in exist:
-            db2.append(item); exist[h] = len(db2)-1
-    save_db(db2)
-    if all_new: print(f"🎉 Добавлено {len(all_new)}. Всего: {len(db2)}")
-    else: print("ℹ️ Новых нет. Сиды обновлены, мёртвые удалены.")
+    added = sum(len(r) for r in results if isinstance(r, list))
+    # Применяем _delete: записи, помеченные в этом прогоне (были видны в секциях и мертвы)
+    before = len(db)
+    db[:] = [r for r in db if not r.pop('_delete', False)]
+    removed = before - len(db)
+    save_db(db)
+    print(f"🎉 Добавлено {added}, удалено мёртвых {removed}. Всего: {len(db)}")
 
 async def fetch_kp_batch(session,kp_ids):
     sem = asyncio.Semaphore(KP_BATCH_SIZE)

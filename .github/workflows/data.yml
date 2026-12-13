@@ -16,6 +16,18 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install aiohttp beautifulsoup4 Pillow
+      - name: Restore state from data branch
+        run: |
+          set -e
+          mkdir -p /tmp/state && cd /tmp/state
+          git init -q
+          git remote add origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+          git fetch -q --depth=1 origin data || { echo "no data branch yet, starting fresh"; exit 0; }
+          git checkout -q FETCH_HEAD -- torrents.json api_cache.json meta.json enrich_state_kp.json enrich_state_tmdb.json 2>/dev/null || true
+          for f in torrents.json api_cache.json meta.json enrich_state_kp.json enrich_state_tmdb.json; do [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/scripts/$f" && echo "restored $f"; done
+          git checkout -q FETCH_HEAD -- posters 2>/dev/null || true
+          [ -d posters ] && cp -r posters "$GITHUB_WORKSPACE/scripts/" && echo "restored posters: $(ls posters | wc -l)"
+          ls -la "$GITHUB_WORKSPACE/scripts"/*.json 2>/dev/null || true
       - name: Run parser
         working-directory: scripts
         env:
@@ -36,6 +48,9 @@ jobs:
           git checkout -q -B data origin/data 2>/dev/null || git checkout -q --orphan data
           cp ~/work/JecWebGo-Android/JecWebGo-Android/scripts/torrents.json . 2>/dev/null || cp $GITHUB_WORKSPACE/scripts/torrents.json .
           cp $GITHUB_WORKSPACE/scripts/meta.json . 2>/dev/null || echo 'no meta.json'
+          cp $GITHUB_WORKSPACE/scripts/api_cache.json . 2>/dev/null || echo 'no api_cache.json'
+          cp $GITHUB_WORKSPACE/scripts/enrich_state_kp.json . 2>/dev/null || true
+          cp $GITHUB_WORKSPACE/scripts/enrich_state_tmdb.json . 2>/dev/null || true
           if [ -d "$GITHUB_WORKSPACE/scripts/posters" ]; then cp -r "$GITHUB_WORKSPACE/scripts/posters" .; echo "posters: $(ls posters 2>/dev/null | wc -l) files"; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
