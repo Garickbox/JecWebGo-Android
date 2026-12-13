@@ -16,6 +16,15 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -837,10 +846,12 @@ private fun PlayerScreenImpl(
         }
     }
 
-    LaunchedEffect(controlsVisible, keyActivityNonce, anySheetOpen) {
-        if (controlsVisible && !anySheetOpen) {
-            delay(if (isTv) 5000L else 4000L)
-            controlsVisible = false
+    LaunchedEffect(controlsVisible, keyActivityNonce, anySheetOpen, isPlaying) {
+        if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen, isPlaying)) {
+            delay(PlayerOverlayPolicy.autoHideTimeoutMs(isTv))
+            if (PlayerOverlayPolicy.shouldAutoHide(controlsVisible, anySheetOpen, isPlaying)) {
+                controlsVisible = false
+            }
         }
     }
 
@@ -1185,12 +1196,20 @@ private fun PlayerScreenImpl(
 
             GestureHintOverlay(visible = gestureVisible, hint = gestureHint)
 
-            if (firstFrameReady && bufferingPct in 1..99) {
+            AnimatedVisibility(
+                visible = firstFrameReady && bufferingPct in 1..99,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(160))
+            ) {
+                val chipTop by animateDpAsState(
+                    targetValue = overscanPad + (if (controlsVisible) 66.dp else 18.dp),
+                    animationSpec = tween(220), label = "bufferChipTop"
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(
-                            top = overscanPad + (if (controlsVisible) 66.dp else 18.dp),
+                            top = chipTop,
                             end = overscanPad + 22.dp
                         )
                         .clip(RoundedCornerShape(12.dp))
@@ -1206,7 +1225,11 @@ private fun PlayerScreenImpl(
                 }
             }
 
-            if (controlsVisible) {
+            AnimatedVisibility(
+                visible = controlsVisible,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { -it / 3 },
+                exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { -it / 3 }
+            ) {
                 PlayerControlsOverlay(
                     currentTitle = currentTitle,
                     isPlaying = isPlaying,
@@ -1226,28 +1249,37 @@ private fun PlayerScreenImpl(
                     overscanPad = overscanPad,
                     onScrubActivity = { keyActivityNonce++ },
                     onBack = { exitPlayer() },
-                    onPlaybackRateChange = { playbackRate = it },
+                    onPlaybackRateChange = { playbackRate = it; keyActivityNonce++ },
                     onOpenSpeedMenu = { speedMenuSheet = true },
                     onOpenSleepMenu = { sleepSheet = true },
-                    onAspectIndexChange = { aspectIndex = it },
+                    onAspectIndexChange = { aspectIndex = it; keyActivityNonce++ },
                     onOpenAspectMenu = { aspectMenuSheet = true },
-                    onPrevSeries = { prevSeries() },
-                    onNextSeries = { nextSeries() },
+                    onPrevSeries = { prevSeries(); keyActivityNonce++ },
+                    onNextSeries = { nextSeries(); keyActivityNonce++ },
                     onOpenAudio = { audioSheet = true },
                     onOpenSubs = { subSheet = true },
                     onOpenSeries = { openSeriesSheet() }
                 )
             }
 
-            if (showNextUp && nextEpisode != null) {
+            AnimatedVisibility(
+                visible = showNextUp && nextEpisode != null,
+                enter = fadeIn(tween(200)) + slideInHorizontally(tween(250)) { it / 2 },
+                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(200)) { it / 2 }
+            ) {
+                val ep = nextEpisode ?: return@AnimatedVisibility
                 val remSec = ((duration - position) / 1000L).coerceAtLeast(1L)
-                val nextName = nextEpisode.path.substringAfterLast("/")
+                val nextName = ep.path.substringAfterLast("/")
+                val nextUpBottom by animateDpAsState(
+                    targetValue = (if (controlsVisible) 144.dp else 24.dp) + overscanPad,
+                    animationSpec = tween(230), label = "nextUpBottom"
+                )
                 Card(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(
                             end = 18.dp + overscanPad,
-                            bottom = (if (controlsVisible) 144.dp else 24.dp) + overscanPad
+                            bottom = nextUpBottom
                         )
                         .widthIn(max = 370.dp),
                     shape = RoundedCornerShape(18.dp),
@@ -1278,7 +1310,7 @@ private fun PlayerScreenImpl(
                             Button(
                                 onClick = {
                                     if (currentIdx > 0) watchedEpisodes = watchedEpisodes + currentIdx
-                                    selectSeriesFile(nextEpisode)
+                                    selectSeriesFile(ep)
                                 },
                                 modifier = Modifier
                                     .weight(1f)
@@ -1337,7 +1369,11 @@ private fun PlayerScreenImpl(
         )
     }
 
-    if (audioSheet) {
+    AnimatedVisibility(
+        visible = audioSheet,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+    ) {
         AudioTrackSheet(
             audioTracks = audioTracks,
             mediaPlayer = mediaPlayer,
@@ -1353,7 +1389,11 @@ private fun PlayerScreenImpl(
         )
     }
 
-    if (subSheet) {
+    AnimatedVisibility(
+        visible = subSheet,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+    ) {
         SubtitleTrackSheet(
             subTracks = subTracks,
             spuTextScale = spuTextScale,
@@ -1365,7 +1405,11 @@ private fun PlayerScreenImpl(
         )
     }
 
-    if (sleepSheet) {
+    AnimatedVisibility(
+        visible = sleepSheet,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+    ) {
         SleepTimerSheet(
             duration = duration,
             position = position,
@@ -1376,7 +1420,11 @@ private fun PlayerScreenImpl(
         )
     }
 
-    if (speedMenuSheet) {
+    AnimatedVisibility(
+        visible = speedMenuSheet,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+    ) {
         SpeedMenuSheet(
             playbackRate = playbackRate,
             mediaPlayer = mediaPlayer,
@@ -1385,7 +1433,11 @@ private fun PlayerScreenImpl(
         )
     }
 
-    if (aspectMenuSheet) {
+    AnimatedVisibility(
+        visible = aspectMenuSheet,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+    ) {
         AspectMenuSheet(
             aspectIndex = aspectIndex,
             mediaPlayer = mediaPlayer,
@@ -1395,7 +1447,11 @@ private fun PlayerScreenImpl(
         )
     }
 
-    if (seriesSheet) {
+    AnimatedVisibility(
+        visible = seriesSheet,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+    ) {
         SeriesPickerSheet(
             loadingSeries = loadingSeries,
             seriesList = seriesList,

@@ -39,6 +39,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -427,7 +430,13 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        NavHost(nav, "empty", Modifier.fillMaxSize()) {
+                        NavHost(
+                            nav, "empty", Modifier.fillMaxSize(),
+                            enterTransition = { fadeIn(tween(200)) },
+                            exitTransition = { fadeOut(tween(160)) },
+                            popEnterTransition = { fadeIn(tween(200)) },
+                            popExitTransition = { fadeOut(tween(160)) }
+                        ) {
                             composable("empty") {}
                             composable("settings") {
                                 SettingsScreen(
