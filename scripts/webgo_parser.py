@@ -311,7 +311,10 @@ async def fetch_kp_batch(session,kp_ids):
                             elif p.get('professionKey') == 'ACTOR': actors.append(p.get('nameRu') or p.get('nameEn'))
                         if director: fields['director'] = director
                         if actors: fields['actors'] = ', '.join(actors[:5])
-                    cache[key] = fields
+                    # Не отравляем кэш неполными данными: без staff (режиссёр/актёры)
+                    # не кэшируем — следующий запуск попробует добрать.
+                    if staff_data is not None:
+                        cache[key] = fields
                     return kp_id,fields
             except: return kp_id,None
     results = await asyncio.gather(*[fetch_one(k) for k in kp_ids])
@@ -339,7 +342,12 @@ async def kp_search_title(session, title, rutor_year=""):
                 d = await r.json()
                 films = d.get('films', [])
                 if not films: continue
-                for f0 in films[:3]:
+                # Не берём первый попавшийся вслепую: сверяем название кандидата
+                # с поисковым (доля совпавших токенов), год ±2 — обязателен при наличии.
+                rus_tokens = set(re.findall(r'[a-zа-я0-9]+', clean.lower()))
+                best = None  # (score, fid)
+                fallback = None
+                for f0 in films[:5]:
                     fid = f0.get('filmId')
                     fyear = str(f0.get('year', ''))
                     if not fid: continue
@@ -347,7 +355,13 @@ async def kp_search_title(session, title, rutor_year=""):
                         try:
                             if abs(int(fyear) - int(rutor_year)) > 2: continue
                         except: pass
-                    return str(fid)
+                    if fallback is None: fallback = str(fid)
+                    if not rus_tokens: continue
+                    names = ' '.join(str(f0.get(k) or '') for k in ('nameRu', 'nameEn', 'nameOriginal')).lower()
+                    score = sum(1 for t in rus_tokens if t in names) / len(rus_tokens)
+                    if best is None or score > best[0]: best = (score, str(fid))
+                if best is not None and best[0] >= 0.5: return best[1]
+                if fallback is not None: return fallback
         except: continue
     return None
 
@@ -450,9 +464,22 @@ async def fetch_tmdb_batch(session,items):
                                 async with session.get(f"{TMDB_BASE}/search/multi?query={q}&language={lang}&api_key={TMDB_API_KEY}",timeout=10) as r:
                                     if r.status==200:
                                         d = await r.json()
-                                        for res in d.get('results', [])[:3]:
-                                            if res.get('media_type') in ('movie', 'tv'):
-                                                tmdb_id = res['id']; break
+                                        # Не blind-first: отсекаем по году (±2 от года в релизе)
+                                        # и выбираем кандидата с лучшим совпадением названия.
+                                        _ym = re.search(r'(19\d\d|20\d\d)', title or '')
+                                        title_year = int(_ym.group(1)) if _ym else 0
+                                        toks = set(re.findall(r'[a-zа-я0-9]+', clean.lower())) if clean else set()
+                                        cands = []
+                                        for res in d.get('results', [])[:5]:
+                                            if res.get('media_type') not in ('movie', 'tv'): continue
+                                            ry = (res.get('release_date') or res.get('first_air_date') or '')[:4]
+                                            if title_year and ry.isdigit() and abs(int(ry) - title_year) > 2: continue
+                                            names = ' '.join(str(res.get(k) or '') for k in ('title', 'name', 'original_title', 'original_name')).lower()
+                                            score = (sum(1 for t in toks if t in names) / len(toks)) if toks else 0.0
+                                            cands.append((score, res['id']))
+                                        if cands:
+                                            best = max(cands, key=lambda x: x[0])
+                                            tmdb_id = best[1] if best[0] >= 0.5 else cands[0][1]
                             except: pass
                 if not tmdb_id: return gid,None
                 data = None
@@ -483,7 +510,8 @@ async def fetch_tmdb_batch(session,items):
                     if dirs: fields['director'] = ', '.join(dirs[:2])
                     acts = [a['name'] for a in credits.get('cast',[])[:5]]
                     if acts: fields['actors'] = ', '.join(acts)
-                if key: cache[key] = fields
+                # Не кэшируем полупустой ответ — иначе плохой матч закрепится навсегда
+                if key and (fields.get('rating') or fields.get('poster')): cache[key] = fields
                 return gid,fields
             except: return gid,None
     results = await asyncio.gather(*[fetch_one(g,i,t) for g,i,t in items])
