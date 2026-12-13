@@ -256,6 +256,17 @@ async def fetch_kp_batch(session,kp_ids):
                         async with session.get(f"{KP_STAFF_URL}?filmId={kp_id}",headers=HEADERS_KP,timeout=10) as sr:
                             if sr.status == 200: staff_data = await sr.json()
                     except: pass
+                    seq_data = None
+                    seasons_data = None
+                    try:
+                        async with session.get(f"{KP_API_URL}/{kp_id}/sequels_and_prequels",headers=HEADERS_KP,timeout=10) as sr:
+                            if sr.status == 200: seq_data = await sr.json()
+                    except: pass
+                    if str(data.get('type','')).upper().startswith(('TV_SERIES','MINI_SERIES')):
+                        try:
+                            async with session.get(f"{KP_API_URL}/{kp_id}/seasons",headers=HEADERS_KP,timeout=10) as sr:
+                                if sr.status == 200: seasons_data = await sr.json()
+                        except: pass
                     fields = {}
                     if data.get('nameRu'): fields['title'] = data['nameRu'] or data.get('nameOriginal')
                     if data.get('year'): fields['year'] = str(data['year'])
@@ -271,6 +282,23 @@ async def fetch_kp_batch(session,kp_ids):
                     if data.get('ratingAgeLimits'): fields['age_rating'] = str(data['ratingAgeLimits'])
                     if data.get('imdbId'): fields['imdb_id'] = str(data['imdbId'])
                     if data.get('countries'): fields['countries'] = ', '.join([c['country'] for c in data['countries']])
+                    if seq_data:
+                        seqs = []
+                        for s in seq_data[:10]:
+                            if s.get('filmId'): seqs.append({"kp_id":str(s['filmId']),"title":s.get('nameRu') or s.get('nameEn') or "","year":str(s.get('year') or ""),"relation":s.get('relationType') or ""})
+                        if seqs: fields['sequels'] = seqs
+                    if seasons_data:
+                        today = datetime.now().strftime('%Y-%m-%d')
+                        cands = []
+                        for season in seasons_data.get('items', []):
+                            for ep in season.get('episodes', []):
+                                ad = (ep.get('airDate') or '')[:10]
+                                if ad and ad >= today: cands.append((ad, season.get('seasonNumber'), ep.get('episodeNumber'), ep.get('nameRu') or ep.get('nameEn') or ''))
+                        if cands:
+                            cands.sort()
+                            ad,sn,en,nm = cands[0]
+                            fields['next_episode'] = f"S{sn}E{en}" + (f" · {nm}" if nm else "")
+                            fields['next_episode_date'] = ad
                     if staff_data:
                         director = None; actors = []
                         for p in staff_data:
@@ -424,7 +452,7 @@ async def fetch_tmdb_batch(session,items):
                 if not tmdb_id: return gid,None
                 data = None
                 for mt in ('movie','tv'):
-                    async with session.get(f"{TMDB_BASE}/{mt}/{tmdb_id}?language=ru&append_to_response=credits&api_key={TMDB_API_KEY}",timeout=10) as r:
+                    async with session.get(f"{TMDB_BASE}/{mt}/{tmdb_id}?language=ru&append_to_response=credits,videos&api_key={TMDB_API_KEY}",timeout=10) as r:
                         if r.status==200: data = await r.json(); break
                 if not data: return gid,None
                 fields = {}
@@ -433,6 +461,10 @@ async def fetch_tmdb_batch(session,items):
                 if date: fields['year'] = date[:4]
                 if data.get('vote_average'): fields['rating'] = float(data['vote_average'])
                 if data.get('poster_path'): fields['poster'] = f"https://image.tmdb.org/t/p/w500{data['poster_path']}"
+                if data.get('backdrop_path'): fields['backdrop'] = f"https://image.tmdb.org/t/p/w780{data['backdrop_path']}"
+                vids = (data.get('videos') or {}).get('results', [])
+                tr = next((v for v in vids if v.get('site')=='YouTube' and v.get('type')=='Trailer' and v.get('key')), None)
+                if tr: fields['trailer'] = tr['key']
                 if data.get('genres'): fields['genre'] = ', '.join([g['name'] for g in data['genres']])
                 if data.get('overview'): fields['description'] = data['overview']
                 if data.get('tagline'): fields['slogan'] = data['tagline']

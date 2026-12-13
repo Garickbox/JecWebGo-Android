@@ -118,7 +118,7 @@ async def fetch_discover(session, genre_id):
 
 async def fetch_details(session, movie_id):
     url = (f"{TMDB_BASE}/movie/{movie_id}?language=ru-RU"
-           f"&append_to_response=credits,keywords,external_ids&api_key={TMDB_API_KEY}")
+           f"&append_to_response=credits,keywords,external_ids,videos,recommendations&api_key={TMDB_API_KEY}")
     try:
         async with session.get(url, timeout=20) as r:
             if r.status != 200: return None
@@ -181,6 +181,9 @@ async def fetch_details(session, movie_id):
                 "spoken_languages": [sl.get("name", "") for sl in data.get("spoken_languages", [])],
                 "keywords": keywords,
                 "imdb_id": external.get("imdb_id", "") or "",
+                "backdrop_path": data.get("backdrop_path", "") or "",
+                "trailer_key": next((v.get("key", "") for v in (data.get("videos") or {}).get("results", []) if v.get("site") == "YouTube" and v.get("type") == "Trailer" and v.get("key")), ""),
+                "similar_ids": [r["id"] for r in (data.get("recommendations") or {}).get("results", []) if r.get("id")][:12],
             }
     except Exception as e:
         print(f"  details err {movie_id}: {e}")
@@ -527,6 +530,9 @@ async def main():
             "spoken_languages": d.get("spoken_languages", []),
             "keywords": d.get("keywords", []),
             "imdb_id": d.get("imdb_id", ""),
+            "backdrop_path": d.get("backdrop_path", ""),
+            "trailer_key": d.get("trailer_key", ""),
+            "similar_ids": d.get("similar_ids", []),
         })
     movies_out.sort(key=lambda x: -x["vote_count"])
 

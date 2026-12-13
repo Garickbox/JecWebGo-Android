@@ -23,7 +23,9 @@ data class PlayLogEntry(
     val fileIndex: Int = 0,
     val fileName: String = "",
     val audioPref: String = "",
-    val watchedIndices: List<Int> = emptyList()
+    val watchedIndices: List<Int> = emptyList(),
+    /** Позиции по каждой серии (fileIndex -> ms). Продолжить с места именно этой серии. */
+    val episodePositions: Map<Int, Long> = emptyMap()
 )
 
 object PlayLogStore {
@@ -87,6 +89,17 @@ object PlayLogStore {
             val effPos = if (entry.position <= 0L && entry.duration <= 0L && sameEpisode) oldMatch!!.position else entry.position
             val effDur = if (entry.duration <= 0L && sameEpisode) (oldMatch?.duration ?: 0L) else entry.duration
 
+            // Позиции по сериям: переживают смену серии в том же торренте
+            val posMap = LinkedHashMap<Int, Long>()
+            oldMatch?.episodePositions?.forEach { (k, v) -> if (k > 0 && v > 60_000L) posMap[k] = v }
+            if (posMap.isEmpty() && oldMatch != null && oldMatch.fileIndex > 0 && oldMatch.position > 60_000L) {
+                posMap[oldMatch.fileIndex] = oldMatch.position
+            }
+            if (effFileIndex > 0) {
+                val finishedEp = effDur > 0L && effPos >= (effDur * 0.95).toLong()
+                if (effPos > 60_000L && !finishedEp) posMap[effFileIndex] = effPos else if (finishedEp) posMap.remove(effFileIndex)
+            }
+
             val watchedSet = LinkedHashSet<Int>()
             oldMatch?.watchedIndices?.forEach { if (it > 0) watchedSet.add(it) }
             entry.watchedIndices.forEach { if (it > 0) watchedSet.add(it) }
@@ -101,7 +114,8 @@ object PlayLogStore {
                 fileIndex = effFileIndex,
                 fileName = effFileName,
                 audioPref = mergedAudio,
-                watchedIndices = watchedSet.toList()
+                watchedIndices = watchedSet.toList(),
+                episodePositions = posMap
             )
 
             val cur = existing.filter { old -> !matchesEntry(old, enriched.magnet, enriched.hash) }.toMutableList()

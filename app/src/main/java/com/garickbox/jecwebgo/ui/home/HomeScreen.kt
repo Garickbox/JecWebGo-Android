@@ -138,6 +138,13 @@ private fun posterUrl(poster: String): String {
     return "https://ai-jecweb.garickwot.workers.dev/img?url=" + URLEncoder.encode(poster, "UTF-8")
 }
 
+private fun backdropUrl(backdrop: String): String {
+    val u = com.garickbox.jecwebgo.util.PosterUtil.backdropUrl(backdrop)
+    if (u.isBlank()) return ""
+    if (u.startsWith("https://raw.githubusercontent.com")) return u
+    return "https://ai-jecweb.garickwot.workers.dev/img?url=" + URLEncoder.encode(u, "UTF-8")
+}
+
 private fun formatResumeMmSs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val h = totalSec / 3600L
@@ -150,6 +157,10 @@ private fun formatResumeMmSs(ms: Long): String {
 @Composable
 private fun KpMetaChips(g: GroupedTorrent) {
     val chips = buildList {
+        if (g.nextEpisode.isNotBlank() || g.nextEpisodeDate.isNotBlank()) {
+            val lbl = listOf(g.nextEpisode, g.nextEpisodeDate).filter { it.isNotBlank() }.joinToString(" · ")
+            add("Новая серия: $lbl")
+        }
         if (g.ageRating.isNotBlank()) add(g.ageRating.trim().removePrefix("age").trim())
         if (g.duration > 0) add(if (g.duration >= 60) "${g.duration / 60} ч ${g.duration % 60} мин" else "${g.duration} мин")
         if (g.ratingImdb > 0.0) add("IMDb %.1f".format(g.ratingImdb))
@@ -842,7 +853,9 @@ private fun TvCinemaHeroBanner(
                 .fillMaxWidth(0.62f)
                 .align(Alignment.CenterEnd)
         ) {
-            val artUrl = remember(g.poster) { posterUrl(g.poster) }
+            val artUrl = remember(g.poster, g.backdrop) {
+                backdropUrl(g.backdrop).ifBlank { posterUrl(g.poster) }
+            }
             if (isLowRam) {
                 if (artUrl.isNotBlank()) {
                     val req = remember(artUrl) {
@@ -894,6 +907,29 @@ private fun TvCinemaHeroBanner(
             }
             Box(Modifier.fillMaxSize().background(HeroHorizontalMelt))
             Box(Modifier.fillMaxSize().background(HeroVerticalMelt))
+            if (g.bestQuality.isNotBlank() || g.hasHdr) {
+                Row(
+                    Modifier.align(Alignment.BottomStart).padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (g.bestQuality.isNotBlank()) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(TvCinema.Gold)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(g.bestQuality, color = Color(0xFF1A1400), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (g.hasHdr) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF7C5CFF))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text("HDR", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
 
         Column(
@@ -1933,6 +1969,15 @@ private fun DetailsDialog(
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 580.dp)) {
                     item(key = "header") {
                         Column(Modifier.padding(14.dp)) {
+                            if (g.backdrop.isNotBlank()) {
+                                AsyncImage(
+                                    model = backdropUrl(g.backdrop),
+                                    contentDescription = g.cleanTitle,
+                                    modifier = Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Spacer(Modifier.height(10.dp))
+                            }
                             Text(g.cleanTitle, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             val sub = listOfNotNull(
                                 g.year.takeIf { it.isNotBlank() },
@@ -1945,6 +1990,35 @@ private fun DetailsDialog(
                                 Text(g.description, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                             }
                             KpMetaChips(g)
+                            if (g.trailer.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                val dctx = LocalContext.current
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            dctx.startActivity(
+                                                android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse("https://www.youtube.com/watch?v=${g.trailer}")
+                                                )
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("▶ Трейлер") }
+                            }
+                            if (g.sequels.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text("Сиквелы и приквелы", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                g.sequels.forEach { s ->
+                                    TextButton(onClick = { onSearch(s.title) }) {
+                                        Text(
+                                            "${s.title} ${if (s.year.isNotBlank()) "(${s.year})" else ""}",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick = { onSearch(g.cleanTitle) }, modifier = Modifier.fillMaxWidth()) {
                                 Text("🔍 Искать другие раздачи")

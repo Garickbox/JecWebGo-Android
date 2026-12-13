@@ -21,6 +21,16 @@ class TorrentItemTest {
     }
 
     @Test
+    fun `decodes alcopa-style backdrop trailer sequels next episode`() {
+        val body = """[{"title":"Сериал","backdrop":"https://image.tmdb.org/t/p/w780/abc.jpg","trailer":"dQw4w9WgXcQ","sequels":[{"kp_id":"777","title":"Сиквел","year":"2027","relation":"SEQUEL"}],"next_episode":"S2E5 · Финал","next_episode_date":"2026-12-20"}]"""
+        val items = json.decodeFromString<List<TorrentItem>>(body)
+        assertEquals("dQw4w9WgXcQ", items[0].trailer)
+        assertEquals(1, items[0].sequels.size)
+        assertEquals("777", items[0].sequels[0].kp_id)
+        assertEquals("2026-12-20", items[0].next_episode_date)
+    }
+
+    @Test
     fun `missing new fields default to empty for old cached json`() {
         val body = """[{"title":"Старый фильм","magnet":"magnet:?xt=urn:btih:abc"}]"""
         val items = json.decodeFromString<List<TorrentItem>>(body)

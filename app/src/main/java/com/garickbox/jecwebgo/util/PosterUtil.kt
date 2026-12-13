@@ -8,4 +8,12 @@ object PosterUtil {
         if (poster.startsWith("http")) return poster
         return ""
     }
+
+    /** Бэкдроп: готовый URL, TMDB-путь (/...) или имя файла из posters_backdrops/ в ветке data. */
+    fun backdropUrl(backdrop: String): String {
+        if (backdrop.isBlank()) return ""
+        if (backdrop.startsWith("http")) return backdrop
+        if (backdrop.startsWith("/")) return "https://image.tmdb.org/t/p/w780$backdrop"
+        return BASE + "posters_backdrops/" + backdrop
+    }
 }

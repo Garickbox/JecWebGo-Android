@@ -116,11 +116,23 @@ object PlayActions {
                 android.util.Log.w("JecWeb", "smart episode lookup fail: ${e.message}")
             }
 
+            // Умный прогрев: если пользователь сам серию не выбирал и продолжения нет,
+            // а в торренте серий много — греем первую лишь слегка (10MB), полный прогрев
+            // только для выбранной/возобновлённой серии. Лишнее не греем.
+            val preloadMb = try {
+                val userPicked = preferredFileIndex?.takeIf { it > 0 } != null
+                val hasSaved = PlayLogStore.findMatch(ctx, magnet, hash) != null
+                if (userPicked || hasSaved) 35 else {
+                    val count = TorrentRepository.getFiles(hash)
+                        .count { f -> f.path.substringAfterLast(".", "").lowercase() in VIDEO_EXT }
+                    if (count > 1) 10 else 35
+                }
+            } catch (e: Exception) { 35 }
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Прогрев торрента...")
             bgScope.launch {
                 try {
-                    TorrentRepository.preloadFile(hash, idx, 35, 4)
-                    android.util.Log.d("JecWeb", "preloadFile done: hash=${hash.take(8)} idx=$idx (35MB)")
+                    TorrentRepository.preloadFile(hash, idx, preloadMb, 4)
+                    android.util.Log.d("JecWeb", "preloadFile done: hash=${hash.take(8)} idx=$idx (${preloadMb}MB)")
                 } catch (e: Exception) {
                     android.util.Log.e("JecWeb", "preloadFile fail: ${e.message}")
                 }

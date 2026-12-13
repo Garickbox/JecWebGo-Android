@@ -31,6 +31,14 @@ object DoubleOrEmptySerializer : KSerializer<Double> {
     override fun serialize(encoder: Encoder, value: Double) { encoder.encodeDouble(value) }
 }
 
+@Serializable
+data class SequelRef(
+    val kp_id: String = "",
+    val title: String = "",
+    val year: String = "",
+    val relation: String = ""
+)
+
 @androidx.compose.runtime.Immutable
 @Serializable
 data class TorrentItem(
@@ -53,7 +61,12 @@ data class TorrentItem(
     val duration: Int = 0,
     val age_rating: String = "",
     val countries: String = "",
-    @Serializable(with = DoubleOrEmptySerializer::class) val rating_imdb: Double = 0.0
+    @Serializable(with = DoubleOrEmptySerializer::class) val rating_imdb: Double = 0.0,
+    val backdrop: String = "",
+    val trailer: String = "",
+    val sequels: List<SequelRef> = emptyList(),
+    val next_episode: String = "",
+    val next_episode_date: String = ""
 )
 
 @Serializable

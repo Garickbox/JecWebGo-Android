@@ -134,6 +134,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     ageRating = list.firstOrNull { it.age_rating.isNotBlank() }?.age_rating.orEmpty(),
                     countries = list.firstOrNull { it.countries.isNotBlank() }?.countries.orEmpty(),
                     ratingImdb = list.maxOfOrNull { it.rating_imdb } ?: 0.0,
+                    backdrop = list.firstOrNull { it.backdrop.isNotBlank() }?.backdrop.orEmpty(),
+                    trailer = list.firstOrNull { it.trailer.isNotBlank() }?.trailer.orEmpty(),
+                    sequels = list.firstOrNull { it.sequels.isNotEmpty() }?.sequels.orEmpty(),
+                    nextEpisode = list.firstOrNull { it.next_episode.isNotBlank() }?.next_episode.orEmpty(),
+                    nextEpisodeDate = list.firstOrNull { it.next_episode_date.isNotBlank() }?.next_episode_date.orEmpty(),
+                    bestQuality = com.garickbox.jecwebgo.util.ReleaseQuality.badge(
+                        list.maxOfOrNull { com.garickbox.jecwebgo.util.ReleaseQuality.tier(it.title) } ?: 0
+                    ),
+                    hasHdr = list.any { com.garickbox.jecwebgo.util.ReleaseQuality.isHdr(it.title) },
                     mediaType = mediaType(withPoster.category),
                     items = list.sortedByDescending { it.seeds }
                 )

@@ -1,5 +1,6 @@
 package com.garickbox.jecwebgo.data.model
 
+import com.garickbox.jecwebgo.data.network.SequelRef
 import com.garickbox.jecwebgo.data.network.TorrentItem
 
 @androidx.compose.runtime.Immutable
@@ -18,6 +19,13 @@ data class GroupedTorrent(
     val ageRating: String = "",
     val countries: String = "",
     val ratingImdb: Double = 0.0,
+    val backdrop: String = "",
+    val trailer: String = "",
+    val sequels: List<SequelRef> = emptyList(),
+    val nextEpisode: String = "",
+    val nextEpisodeDate: String = "",
+    val bestQuality: String = "",
+    val hasHdr: Boolean = false,
     val items: List<TorrentItem>
 ) {
     val count: Int get() = items.size

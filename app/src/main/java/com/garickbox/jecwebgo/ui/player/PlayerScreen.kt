@@ -828,15 +828,17 @@ private fun PlayerScreenImpl(
                             watchedEpisodes = watchedEpisodes + log.watchedIndices
                         }
                         val sameEpisode = log.fileIndex <= 0 || log.fileIndex == currentIdx
-                        if (sameEpisode && log.position > 60000 && duration > 0 && log.position < duration * 0.95) {
-                            mediaPlayer.time = log.position
-                            position = log.position
-                            gestureHint = "⏩ Продолжение · ${formatTime(log.position)}"
+                        // Позиция именно этой серии (если смотрели её раньше и ушли на другую)
+                        val epPos = log.episodePositions[currentIdx] ?: if (sameEpisode) log.position else 0L
+                        if (epPos > 60000 && duration > 0 && epPos < duration * 0.95) {
+                            mediaPlayer.time = epPos
+                            position = epPos
+                            gestureHint = "⏩ Продолжение · ${formatTime(epPos)}"
                             gestureVisible = true
                             remoteOsdNonce++
-                            android.util.Log.d("JecWeb", "resume from ${log.position}/$duration ep=$currentIdx")
+                            android.util.Log.d("JecWeb", "resume from $epPos/$duration ep=$currentIdx")
                         } else {
-                            android.util.Log.d("JecWeb", "resume skip: sameEp=$sameEpisode pos=${log.position} dur=$duration")
+                            android.util.Log.d("JecWeb", "resume skip: sameEp=$sameEpisode pos=$epPos dur=$duration")
                         }
                     }
                 } catch (e: Exception) {
@@ -1227,8 +1229,8 @@ private fun PlayerScreenImpl(
 
             AnimatedVisibility(
                 visible = controlsVisible,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { -it / 3 },
-                exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { -it / 3 }
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(160))
             ) {
                 PlayerControlsOverlay(
                     currentTitle = currentTitle,
@@ -1371,8 +1373,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = audioSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
     ) {
         AudioTrackSheet(
             audioTracks = audioTracks,
@@ -1391,8 +1393,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = subSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
     ) {
         SubtitleTrackSheet(
             subTracks = subTracks,
@@ -1407,8 +1409,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = sleepSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
     ) {
         SleepTimerSheet(
             duration = duration,
@@ -1422,8 +1424,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = speedMenuSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
     ) {
         SpeedMenuSheet(
             playbackRate = playbackRate,
@@ -1435,8 +1437,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = aspectMenuSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
     ) {
         AspectMenuSheet(
             aspectIndex = aspectIndex,
@@ -1449,8 +1451,8 @@ private fun PlayerScreenImpl(
 
     AnimatedVisibility(
         visible = seriesSheet,
-        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 2 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 2 }
+        enter = fadeIn(tween(180)) + slideInVertically(tween(230)) { it / 6 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(190)) { it / 6 }
     ) {
         SeriesPickerSheet(
             loadingSeries = loadingSeries,
