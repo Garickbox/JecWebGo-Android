@@ -82,12 +82,20 @@ internal fun PlayerSheet(
                     Modifier.padding(16.dp)
                 }
                 Column(bodyMod) {
-                    Text(
-                        title,
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            title,
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        // Фокусируемое закрытие для пульта из 5 кнопок (без Back)
+                        TextButton(onClick = onDismiss) { Text("✕ Закрыть") }
+                    }
                     Spacer(Modifier.height(10.dp))
                     content()
                 }

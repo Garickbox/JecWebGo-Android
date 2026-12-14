@@ -96,6 +96,11 @@ object PlayActions {
                         .filter { f -> f.path.substringAfterLast(".", "").lowercase() in VIDEO_EXT }
                         .sortedBy { it.path }
                     if (vfiles.size > 1) {
+                        // Отмена во время addWithFile: не показываем пикер поверх главного экрана
+                        if (com.garickbox.jecwebgo.ui.player.PendingPlayer.data.value == null) {
+                            android.util.Log.d("JecWeb", "playPhone cancelled before series picker")
+                            return@launch
+                        }
                         val saved = PlayLogStore.findMatch(ctx, magnet, hash)
                         var contLabel: String? = null
                         if (saved != null && saved.fileIndex > 0) {
@@ -176,11 +181,20 @@ object PlayActions {
             var warmSec = 0
             val warmDeadline = System.currentTimeMillis() + 20_000L
             while (System.currentTimeMillis() < warmDeadline && !warmed) {
+                // Экран загрузки закрыли (Отменить -> PendingPlayer.consume()): выходим молча
+                if (com.garickbox.jecwebgo.ui.player.PendingPlayer.data.value == null) {
+                    android.util.Log.d("JecWeb", "playPhone cancelled during warmup")
+                    return@launch
+                }
                 warmed = TorrentRepository.waitReadyWarm(hash, idx, 3000L)
                 if (!warmed) {
                     warmSec += 3
                     com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Прогрев торрента… ${warmSec} с")
                 }
+            }
+            if (com.garickbox.jecwebgo.ui.player.PendingPlayer.data.value == null) {
+                android.util.Log.d("JecWeb", "playPhone cancelled after warmup")
+                return@launch
             }
             if (!warmed) {
                 com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Прогрев торрента… запускаем как есть")
