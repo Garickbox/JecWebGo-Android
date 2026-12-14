@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -434,11 +435,9 @@ private fun PlayerScreenImpl(
         }
         val filter = android.content.IntentFilter(TouchBlockerService.ACTION_UNLOCK)
         try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                context.registerReceiver(receiver, filter)
-            }
+            // Own-app broadcast only (TouchBlockerService) -> NOT_EXPORTED;
+            // ContextCompat applies the flag on API 33+ and plain registration below.
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         } catch (_: Exception) {}
         onDispose { try { context.unregisterReceiver(receiver) } catch (_: Exception) {} }
     }
