@@ -617,7 +617,7 @@ fun SearchCard(
     ) {
         if (isTv) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -662,7 +662,7 @@ fun SearchCard(
                             }
                         }
                     }
-                    Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, color = Color.White)
+                    Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 2, color = Color.White)
                 }
 
                 Row(

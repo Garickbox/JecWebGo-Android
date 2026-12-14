@@ -56,15 +56,16 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+// Poster-wall: scrims облегчены — контент важнее затемнения, виньетка только у краёв
 private val TopOsdScrim = Brush.verticalGradient(
-    0.0f to Color(0xDC07080D),
-    0.55f to Color(0x7007080D),
+    0.0f to Color(0xA607080D),
+    0.55f to Color(0x4707080D),
     1.0f to Color.Transparent
 )
 private val BottomOsdScrim = Brush.verticalGradient(
     0.0f to Color.Transparent,
-    0.4f to Color(0x6607080D),
-    1.0f to Color(0xDC07080D)
+    0.4f to Color(0x4007080D),
+    1.0f to Color(0xA607080D)
 )
 
 @OptIn(ExperimentalFoundationApi::class)

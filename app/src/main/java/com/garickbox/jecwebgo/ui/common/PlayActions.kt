@@ -170,7 +170,21 @@ object PlayActions {
                     android.util.Log.e("JecWeb", "preloadFile fail: ${e.message}")
                 }
             }
-            TorrentRepository.waitReadyWarm(hash, idx, 4500L)
+            // Прогрев с живым статусом: до ~20 с, статус раз в ~3 с (раньше слепые 4.5с
+            // и VLC уходил в висящий стрим на холодном торренте)
+            var warmed = false
+            var warmSec = 0
+            val warmDeadline = System.currentTimeMillis() + 20_000L
+            while (System.currentTimeMillis() < warmDeadline && !warmed) {
+                warmed = TorrentRepository.waitReadyWarm(hash, idx, 3000L)
+                if (!warmed) {
+                    warmSec += 3
+                    com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Прогрев торрента… ${warmSec} с")
+                }
+            }
+            if (!warmed) {
+                com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Прогрев торрента… запускаем как есть")
+            }
             com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Запускаем VLC...")
             openVlc(ctx, hash, idx, title, magnet, fname)
         }

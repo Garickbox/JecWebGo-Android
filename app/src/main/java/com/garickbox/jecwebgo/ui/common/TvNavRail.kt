@@ -62,8 +62,8 @@ data class TvNavItem(
 )
 
 private val TopBarScrim = Brush.verticalGradient(
-    0.0f to Color(0xEB07080D),
-    0.65f to Color(0x9A07080D),
+    0.0f to Color(0xC907080D),
+    0.65f to Color(0x6607080D),
     1.0f to Color.Transparent
 )
 

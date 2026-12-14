@@ -271,6 +271,7 @@ private fun PlayerScreenImpl(
     }
     var loadingSeries by remember { mutableStateOf(false) }
     var firstFrameReady by remember { mutableStateOf(false) }
+    var loadWaitedSec by remember { mutableIntStateOf(0) }
     // URL текущей загрузки: отличаем retry того же стрима от новой загрузки (см. шторку ниже)
     var lastLoadUrl by remember { mutableStateOf("") }
     var bufferingPct by remember { mutableIntStateOf(0) }
@@ -975,24 +976,32 @@ private fun PlayerScreenImpl(
         }
     }
 
+    // Watchdog первого кадра: секундомер в статусе, один reload на 20-й секунде,
+    // жёсткий выход по ошибке на 45-й (sw — 60-я) вместо молчаливых 120 секунд.
     LaunchedEffect(firstFrameReady, currentUrl, hwMode) {
+        if (firstFrameReady) {
+            loadWaitedSec = 0
+            return@LaunchedEffect
+        }
+        loadWaitedSec = 0
+        var reloaded = false
+        val hardDeadlineSec = if (hwMode == "sw") 60 else 45
+        while (loadWaitedSec < hardDeadlineSec) {
+            delay(1000L)
+            if (firstFrameReady) {
+                loadWaitedSec = 0
+                return@LaunchedEffect
+            }
+            loadWaitedSec++
+            if (!reloaded && loadWaitedSec >= 20) {
+                reloaded = true
+                android.util.Log.w("JecWeb", "VLC no first frame in 20s -> reload once")
+                reloadKey++
+            }
+        }
         if (!firstFrameReady) {
-            if (hwMode != "sw") {
-                val hwStuckWait = if (isTv) 48000L else 30000L
-                delay(hwStuckWait)
-                if (!firstFrameReady && isPlaying) {
-                    android.util.Log.w("JecWeb", "VLC first frame stuck ${hwStuckWait / 1000}s while playing in $hwMode -> fallback")
-                    onError()
-                    return@LaunchedEffect
-                }
-                delay(if (isTv) 72000L else 60000L)
-            } else {
-                delay(if (isTv) 120000L else 90000L)
-            }
-            if (!firstFrameReady) {
-                android.util.Log.e("JecWeb", "VLC first frame timeout, back")
-                onBack()
-            }
+            android.util.Log.e("JecWeb", "VLC first frame timeout ${hardDeadlineSec}s -> onError")
+            onError()
         }
     }
 
@@ -1479,7 +1488,7 @@ private fun PlayerScreenImpl(
                     title = mainTitle,
                     description = description,
                     poster = poster,
-                    status = if (bufferingPct > 0) "Буферизация $bufferingPct%" else "Ожидание потока...",
+                    status = if (bufferingPct > 0) "Буферизация $bufferingPct%" else "Ожидание потока… ${loadWaitedSec} с",
                     useOpaqueBackground = false,
                     onCancel = onBack
                 )

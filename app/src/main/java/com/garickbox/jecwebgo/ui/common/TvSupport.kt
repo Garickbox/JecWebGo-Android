@@ -113,12 +113,13 @@ object TvSupport {
 }
 
 object TvCinema {
-    val Bg = Color(0xFF07080D)
-    val BgElev = Color(0xFF0E1019)
-    val Surface = Color(0xFF141824)
-    val SurfaceRaised = Color(0xFF1C2133)
-    val PanelGlass = Color(0xDE0E111B)
-    val BorderSubtle = Color(0x18FFFFFF)
+    // Poster-wall (вариант C): глубокий тёмный фон, серо-синие поверхности, фиолетовый фокус
+    val Bg = Color(0xFF05060B)
+    val BgElev = Color(0xFF0C0F18)
+    val Surface = Color(0xFF10131D)
+    val SurfaceRaised = Color(0xFF1B202E)
+    val PanelGlass = Color(0xE60B0E16)
+    val BorderSubtle = Color(0x26FFFFFF)
     val Accent = Color(0xFF7C5CFF)
     val AccentSoft = Color(0x2E7C5CFF)
     val AccentRose = Color(0xFFFF5CA8)
@@ -170,7 +171,7 @@ fun Modifier.tvFocusable(
                 val half = strokePx / 2f
                 val r = (cornerRadius.toPx() - half).coerceAtLeast(0f)
                 drawRoundRect(
-                    color = focusedBorderColor.copy(alpha = 0.14f),
+                    color = focusedBorderColor.copy(alpha = 0.22f),
                     topLeft = Offset(half, half),
                     size = Size(
                         (size.width - strokePx).coerceAtLeast(0f),
@@ -193,7 +194,7 @@ fun Modifier.tvFocusable(
                     val rimHalf = rimPx / 2f
                     val rimR = (cornerRadius.toPx() - rimHalf).coerceAtLeast(0f)
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = Color.White.copy(alpha = 0.95f),
                         topLeft = Offset(rimHalf, rimHalf),
                         size = Size(
                             (size.width - rimPx).coerceAtLeast(0f),

@@ -901,12 +901,12 @@ private fun TvCinemaHeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(288.dp)
+            .height(330.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.62f)
+                .fillMaxWidth()
                 .align(Alignment.CenterEnd)
         ) {
             val artUrl = remember(g.poster, g.backdrop) {
@@ -988,13 +988,18 @@ private fun TvCinemaHeroBanner(
             }
         }
 
+        // Poster-wall: информация — парящая стеклянная карточка снизу-слева поверх арта на всю ширину
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 28.dp, top = 64.dp, end = 28.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.58f)
+                .padding(start = 24.dp, end = 12.dp, bottom = 18.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(TvCinema.PanelGlass)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(Modifier.fillMaxWidth(0.64f)) {
+            Column(Modifier.fillMaxWidth()) {
                 val kicker = buildString {
                     when {
                         savedLog != null && savedLog.position > 20_000L -> append("▶ ПРОДОЛЖИТЬ · ${formatResumeMmSs(savedLog.position)}")
@@ -1015,8 +1020,8 @@ private fun TvCinemaHeroBanner(
                 Text(
                     text = g.cleanTitle,
                     color = Color.White,
-                    fontSize = 24.sp,
-                    lineHeight = 28.sp,
+                    fontSize = 30.sp,
+                    lineHeight = 34.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -1241,7 +1246,7 @@ private fun TvCinemaPosterCard(
 
     Column(
         modifier = modifier
-            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(120.dp))
+            .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(148.dp))
             .then(scaleMod)
             .onFocusChanged { st ->
                 val f = st.hasFocus
@@ -1265,7 +1270,7 @@ private fun TvCinemaPosterCard(
                 .drawWithContent {
                     drawContent()
                     if (cardFocused) {
-                        val accentPx = 3.2.dp.toPx()
+                        val accentPx = 4.2.dp.toPx()
                         val half = accentPx / 2f
                         val r = (14.dp.toPx() - half).coerceAtLeast(0f)
                         drawRoundRect(
@@ -1278,7 +1283,7 @@ private fun TvCinemaPosterCard(
                             cornerRadius = CornerRadius(r, r),
                             style = Stroke(width = accentPx)
                         )
-                        val rimPx = 1.3.dp.toPx()
+                        val rimPx = 1.7.dp.toPx()
                         val rHalf = rimPx / 2f
                         val rCorner = (14.dp.toPx() - rHalf).coerceAtLeast(0f)
                         drawRoundRect(
@@ -1306,6 +1311,21 @@ private fun TvCinemaPosterCard(
                 )
             }
             Box(Modifier.fillMaxSize().background(PosterScrimBrush))
+
+            // Просмотрено до конца (progress ≥ 92%): серая плашка + «✓»
+            if (progressFraction >= 0.92f) {
+                Box(Modifier.fillMaxSize().background(Color(0x5940465C)))
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(PosterBadgeShape)
+                        .background(Color(0xFF3A4152))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text("✓", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                }
+            }
 
             if (g.rating > 0.0) {
                 val ratingStr = remember(g.rating) { "★ %.1f".format(g.rating) }
@@ -1387,8 +1407,8 @@ private fun TvCinemaPosterCard(
         Text(
             text = g.cleanTitle,
             color = if (cardFocused) Color.White else TvCinema.Text,
-            fontSize = 12.sp,
-            fontWeight = if (cardFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontSize = 13.sp,
+                    fontWeight = if (cardFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1948,9 +1968,9 @@ private fun DetailsDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 3.5.dp, liteMode = isLowRam)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (isItemPlayed(item)) TvCinema.AccentSoft else TvCinema.Surface)
+                                .background(if (isItemPlayed(item)) TvCinema.SurfaceRaised else TvCinema.Surface)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
