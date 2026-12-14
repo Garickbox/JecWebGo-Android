@@ -51,7 +51,7 @@ object TorrentDownloader {
             return@withContext false
         }
         val channel = handle.channel
-        val url = "http://127.0.0.1:8090/stream?link=$hash&index=$fileIndex&play"
+        val url = "${com.garickbox.jecwebgo.torrent.TorrServerLauncher.baseUrl()}/stream?link=$hash&index=$fileIndex&play"
         var downloaded = startOffset
         var chunkSize = if (startOffset == 0L) CHUNK_MIN else CHUNK_MAX
         var consecutiveEmpty = 0

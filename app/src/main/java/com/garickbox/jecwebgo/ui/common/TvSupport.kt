@@ -467,7 +467,7 @@ object TvCastHelper {
             return Result.failure(IllegalStateException("TorrServer на телефоне не смог открыть торрент"))
         }
         runCatching { TorrentRepository.waitReadyWarm(hash, idx, 3500L) }
-        val streamUrl = "http://$lanIp:8090/stream?link=$hash&index=$idx&play"
+        val streamUrl = "http://$lanIp:${com.garickbox.jecwebgo.torrent.TorrServerLauncher.port}/stream?link=$hash&index=$idx&play"
         return Result.success(Triple(streamUrl, fname, hash))
     }
 

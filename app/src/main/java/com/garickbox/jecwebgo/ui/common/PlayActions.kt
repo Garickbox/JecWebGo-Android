@@ -236,7 +236,7 @@ object PlayActions {
                 fileName = fileName
             )
         )
-        val base = "http://127.0.0.1:8090/stream?link=$hash&index=$index&play"
+        val base = "${com.garickbox.jecwebgo.torrent.TorrServerLauncher.baseUrl()}/stream?link=$hash&index=$index&play"
         val url = "$base&t=${System.currentTimeMillis()}"
         val cleanT = com.garickbox.jecwebgo.util.TitleUtil.cleanTitle(title)
         android.util.Log.d("JecWeb", "openVlc file=$fileName hash=${hash.take(8)} idx=$index")

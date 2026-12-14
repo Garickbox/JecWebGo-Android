@@ -553,7 +553,7 @@ private fun PlayerScreenImpl(
                                 isSeriesTransition = true
                                 val fName = next.path.substringAfterLast("/")
                                 currentFileName = fName
-                                currentUrl = "http://127.0.0.1:8090/stream?link=$hash&index=${next.id}&play&t=${System.currentTimeMillis()}"
+                                currentUrl = "${com.garickbox.jecwebgo.torrent.TorrServerLauncher.baseUrl()}/stream?link=$hash&index=${next.id}&play&t=${System.currentTimeMillis()}"
                                 currentTitle = "$mainTitle · $fName"
                                 currentIdx = next.id
                                 android.util.Log.d("JecWeb", "auto-next: $fName id=${next.id}")
@@ -731,7 +731,7 @@ private fun PlayerScreenImpl(
         val fName = f.path.substringAfterLast("/")
         isSeriesTransition = true
         currentFileName = fName
-        currentUrl = "http://127.0.0.1:8090/stream?link=$hash&index=${f.id}&play&t=${System.currentTimeMillis()}"
+        currentUrl = "${com.garickbox.jecwebgo.torrent.TorrServerLauncher.baseUrl()}/stream?link=$hash&index=${f.id}&play&t=${System.currentTimeMillis()}"
         currentTitle = "$mainTitle · $fName"
         currentIdx = f.id
         android.util.Log.d("JecWeb", "gotoSeries: $fName id=${f.id} (transition)")

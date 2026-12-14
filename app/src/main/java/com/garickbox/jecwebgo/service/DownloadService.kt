@@ -252,7 +252,7 @@ class DownloadService : Service() {
 
     private fun getFileSize(hash: String, index: Int): Long {
         return try {
-            val url = "http://127.0.0.1:8090/stream?link=$hash&index=$index&play"
+            val url = "${com.garickbox.jecwebgo.torrent.TorrServerLauncher.baseUrl()}/stream?link=$hash&index=$index&play"
             val req = Request.Builder().url(url).head().build()
             HttpClient.client.newCall(req).execute().use {
                 it.header("Content-Length")?.toLongOrNull() ?: 0L

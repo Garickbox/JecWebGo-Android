@@ -17,7 +17,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 data class TorrentFile(val id: Int, val path: String, val length: Long)
 
 object TorrentRepository {
-    private const val BASE = "http://127.0.0.1:8090"
+    private val BASE: String get() = com.garickbox.jecwebgo.torrent.TorrServerLauncher.baseUrl()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val media = "application/json; charset=utf-8".toMediaType()
     private val downloadProbeClient = HttpClient.newDerivedClient(connectSec = 3, readSec = 15)
@@ -185,7 +185,10 @@ object TorrentRepository {
         HttpClient.probeClient.newCall(req).execute().use { it.code in 200..499 }
     } catch (_: Exception) { false }
 
-    fun isAliveAt(ip: String, port: Int = 8090): Boolean = try {
+    fun isAliveAt(
+        ip: String,
+        port: Int = if (ip == "127.0.0.1") com.garickbox.jecwebgo.torrent.TorrServerLauncher.port else 8090
+    ): Boolean = try {
         val req = Request.Builder().url("http://$ip:$port/").head().build()
         HttpClient.probeClient.newCall(req).execute().use { it.code in 200..499 }
     } catch (_: Exception) { false }
@@ -440,6 +443,9 @@ object TorrentRepository {
         }
     }
 
-    fun streamM3U(hash: String, ip: String = "127.0.0.1") = "http://$ip:8090/stream?link=$hash&m3u"
-    fun streamPlay(hash: String, ip: String = "127.0.0.1") = "http://$ip:8090/stream?link=$hash&index=1&play"
+    fun streamM3U(hash: String, ip: String = "127.0.0.1") =
+        "http://$ip:${if (ip == "127.0.0.1") com.garickbox.jecwebgo.torrent.TorrServerLauncher.port else 8090}/stream?link=$hash&m3u"
+
+    fun streamPlay(hash: String, ip: String = "127.0.0.1") =
+        "http://$ip:${if (ip == "127.0.0.1") com.garickbox.jecwebgo.torrent.TorrServerLauncher.port else 8090}/stream?link=$hash&index=1&play"
 }

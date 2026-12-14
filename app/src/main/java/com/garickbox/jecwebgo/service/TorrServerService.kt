@@ -89,7 +89,7 @@ class TorrServerService : Service() {
             })
         }.toString()
 
-        val url = "http://127.0.0.1:8090/settings"
+        val url = "${TorrServerLauncher.baseUrl()}/settings"
         for (attempt in 1..10) {
             try {
                 val resp = HttpClient.postJson(url, body)

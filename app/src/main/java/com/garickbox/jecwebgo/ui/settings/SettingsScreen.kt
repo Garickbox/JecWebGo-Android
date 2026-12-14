@@ -436,7 +436,7 @@ fun SettingsScreen(
                         if (!localIp.isNullOrBlank()) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "Приёмник этого устройства: $localIp:8099 (TorrServer :8090)",
+                                "Приёмник этого устройства: $localIp:8099 (TorrServer :${com.garickbox.jecwebgo.torrent.TorrServerLauncher.port})",
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = Win95Colors.Navy
