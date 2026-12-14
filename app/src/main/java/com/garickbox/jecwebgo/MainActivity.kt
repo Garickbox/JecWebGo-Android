@@ -126,7 +126,16 @@ class MainActivity : ComponentActivity() {
             wic.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             wic.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } catch (_: Exception) {}
-        TorrServerService.start(this)
+        // On TV hardware defer the heavyweight TorrServer (+cast HTTP server)
+        // past the UI's first seconds: cold start competes with the poster
+        // wall for CPU/RAM. Playback paths start it on demand anyway.
+        if (com.garickbox.jecwebgo.ui.common.TvSupport.isTvHardware(this)) {
+            window.decorView.postDelayed({
+                runCatching { TorrServerService.start(this) }
+            }, 8_000L)
+        } else {
+            TorrServerService.start(this)
+        }
         com.garickbox.jecwebgo.data.download.DownloadRepository.init(this)
         handleIntent(intent)
         requestRuntimePermissions()
@@ -275,7 +284,10 @@ class MainActivity : ComponentActivity() {
                 val isTvUi = remember(appSettings.tv_ui_mode) {
                     TvSupport.isTvUi(this@MainActivity, appSettings)
                 }
-                val tvLite = appSettings.tv_lite_mode || (isTvUi && TvSupport.isLowRam(this@MainActivity))
+                // Lite rendering by default on TV UI: most TVs are weak ARM
+                // boxes where scale animations / full-size decodes stutter
+                // even with >1GB RAM. Setting can still force it anywhere.
+                val tvLite = appSettings.tv_lite_mode || isTvUi || TvSupport.isLowRam(this@MainActivity)
                 val playerRequest by PendingPlayer.data.collectAsState()
                 LaunchedEffect(pendingTabFromIntent) {
                     pendingTabFromIntent?.let { t ->

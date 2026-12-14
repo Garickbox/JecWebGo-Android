@@ -229,6 +229,9 @@ fun HomeScreen(
 
     var pendingFocusGroup by remember { mutableStateOf<GroupedTorrent?>(null) }
     var focusedGroup by remember { mutableStateOf<GroupedTorrent?>(null) }
+    // Debounced copy driving the hero banner: D-pad bursts across shelves
+    // otherwise queue a full-size poster decode (+crossfade) per step.
+    var heroGroup by remember { mutableStateOf<GroupedTorrent?>(null) }
 
     var playLogs by remember { mutableStateOf<List<PlayLogEntry>>(emptyList()) }
     var bookmarks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
@@ -245,7 +248,9 @@ fun HomeScreen(
         if (tvRefreshNonce > 0) vm.refresh()
     }
 
-    LaunchedEffect(isTv, pendingPlayer == null, tvRefreshNonce, userDataNonce, selected) {
+    // No `selected` key: opening/closing details does not change the stores;
+    // play-log/bookmark writes already bump userDataNonce or close the player.
+    LaunchedEffect(isTv, pendingPlayer == null, tvRefreshNonce, userDataNonce) {
         if (isTv) {
             playLogs = runCatching { PlayLogStore.list(ctx).reversed() }.getOrDefault(emptyList())
             bookmarks = runCatching { BookmarkStore.list(ctx).reversed() }.getOrDefault(emptyList())
@@ -463,6 +468,17 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(focusedGroup) {
+        if (!isTv) {
+            heroGroup = focusedGroup
+            return@LaunchedEffect
+        }
+        // Focus churn while sweeping a shelf: only settle the hero once the
+        // remote rests, so Coil decodes one poster instead of a storm.
+        delay(180)
+        heroGroup = focusedGroup
+    }
+
     LaunchedEffect(isTv, s.loading, cinemaShelves.isNotEmpty()) {
         if (isTv && !s.loading && s.items.isNotEmpty()) {
             if (focusedGroup == null) {
@@ -658,7 +674,7 @@ fun HomeScreen(
                     }
                 }
                 else -> {
-                    val hero = focusedGroup ?: cinemaShelves.firstOrNull()?.items?.firstOrNull() ?: s.items.first()
+                    val hero = heroGroup ?: cinemaShelves.firstOrNull()?.items?.firstOrNull() ?: s.items.first()
                     val heroLog = matchLogForGroup(hero)
                     val heroBookmarked = isGroupBookmarked(hero)
 
