@@ -40,7 +40,7 @@ fun Win95TabsStrip(
             val isSel = tab.id == selectedId
             Box(
                 Modifier
-                    .background(if (isSel) Win95Colors.White else Win95Colors.Face)
+                    .background(if (isSel) Win95Colors.Navy else Win95Colors.Face)
                     .win95Bevel(raised = true, thickness = 2.dp)
                     .tvFocusable(
                         focusedBorderColor = Win95Colors.Navy,
@@ -60,7 +60,7 @@ fun Win95TabsStrip(
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                    color = Win95Colors.Black
+                    color = if (isSel) Win95Colors.TextLight else Win95Colors.Text
                 )
             }
         }

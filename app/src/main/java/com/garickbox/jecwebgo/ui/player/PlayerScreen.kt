@@ -271,6 +271,8 @@ private fun PlayerScreenImpl(
     }
     var loadingSeries by remember { mutableStateOf(false) }
     var firstFrameReady by remember { mutableStateOf(false) }
+    // URL текущей загрузки: отличаем retry того же стрима от новой загрузки (см. шторку ниже)
+    var lastLoadUrl by remember { mutableStateOf("") }
     var bufferingPct by remember { mutableIntStateOf(0) }
     var vlcErrorCount by remember { mutableIntStateOf(0) }
     var playbackRate by remember { mutableFloatStateOf(1.0f) }
@@ -349,6 +351,21 @@ private fun PlayerScreenImpl(
         onBack()
     }
 
+    // Команды из PiP-окошка (RemoteAction паузы) и при его закрытии (stop)
+    val pipCommand by PipState.command.collectAsState()
+    LaunchedEffect(pipCommand) {
+        when (pipCommand) {
+            "toggle" -> {
+                if (isPlaying) mediaPlayer.pause() else mediaPlayer.play()
+                PipState.command.value = null
+            }
+            "stop" -> {
+                PipState.command.value = null
+                exitPlayer()
+            }
+        }
+    }
+
     BackHandler(enabled = uiLocked) { lockIconPulse = true }
 
     val nextEpisode = remember(seriesList, currentIdx) {
@@ -378,6 +395,19 @@ private fun PlayerScreenImpl(
         } else {
             lastBackPressMs = now
             context.toast("Нажмите «Назад» ещё раз для выхода")
+        }
+    }
+
+    // Телефон: Назад сначала закрывает шиты/панель, только потом выходит из плеера
+    BackHandler(enabled = !isTv && !uiLocked) {
+        when {
+            anySheetOpen -> {
+                audioSheet = false; subSheet = false; seriesSheet = false
+                speedMenuSheet = false; aspectMenuSheet = false; sleepSheet = false
+                restrictedSettingsDialog = false
+            }
+            controlsVisible -> controlsVisible = false
+            else -> exitPlayer()
         }
     }
 
@@ -579,7 +609,9 @@ private fun PlayerScreenImpl(
                 MediaPlayer.Event.EncounteredError -> {
                     vlcErrorCount++
                     android.util.Log.e("JecWeb", "VLC EncounteredError #$vlcErrorCount")
-                    firstFrameReady = false
+                    // firstFrameReady НЕ сбрасываем: если кадр уже показан, шторка LoadingView
+                    // при ребуфере/ошибке торрента накрывать экран не должна — перезагрузка
+                    // того же URL сама поднимет стрим, ошибку покажет onError после 3 попыток.
                     val errCountSnapshot = vlcErrorCount
                     scope.launch(Dispatchers.Main) {
                         if (errCountSnapshot >= 3) {
@@ -748,8 +780,14 @@ private fun PlayerScreenImpl(
     }
 
     DisposableEffect(Unit) {
+        // Прямой стоп из MainActivity.onStop при закрытии PiP: Compose-эффект на
+        // PipState.command при остановленной активити может не выполниться вовремя.
+        PipState.playerStopper = { runCatching { mediaPlayer.stop() } }
         onDispose {
+            PipState.playerStopper = null
             wakeLock?.let { if (it.isHeld) it.release() }
+            // Плеер ушёл из композиции (в т.ч. закрыли PiP-окошко) — звук в фоне недопустим
+            runCatching { mediaPlayer.stop() }
             localPfd?.let { runCatching { it.close() } }
             localPfd = null
         }
@@ -757,13 +795,20 @@ private fun PlayerScreenImpl(
 
     LaunchedEffect(currentUrl, reloadKey) {
         pendingRemoteSeekTarget = null
+        val urlChanged = currentUrl != lastLoadUrl
+        lastLoadUrl = currentUrl
         if (isSeriesTransition) {
             android.util.Log.d("JecWeb", "series transition — БЕЗ stop/firstFrameReady сброса")
             isSeriesTransition = false
         } else {
-            runCatching { mediaPlayer.stop() }
             isPlaying = false
-            firstFrameReady = false
+            if (urlChanged) {
+                runCatching { mediaPlayer.stop() }
+                firstFrameReady = false
+            }
+            // Same-URL retry (ошибка стрима/scale-reload): НЕ stop() — поверхность не гаснет,
+            // последний кадр остаётся под чипсом буферизации (stop() затемнял кадр в чёрный
+            // до нового первого кадра). mediaPlayer.media=... ниже заменит поток без stop.
         }
         position = 0L
         duration = 0L
@@ -1260,7 +1305,17 @@ private fun PlayerScreenImpl(
                     uiLocked = true
                     controlsVisible = false
                 },
-                onShowRestrictedDialog = { restrictedSettingsDialog = true },
+                onShowRestrictedDialog = {
+                    // Диалог про «ограниченные настройки» — один раз до выдачи разрешения,
+                    // дальше только короткий тост, чтобы окно не всплывало вечно.
+                    val prefs = context.getSharedPreferences("player_prefs", Context.MODE_PRIVATE)
+                    if (!prefs.getBoolean("tb_dialog_seen", false)) {
+                        prefs.edit().putBoolean("tb_dialog_seen", true).apply()
+                        restrictedSettingsDialog = true
+                    } else {
+                        context.toast("Блокировка тача выключена: включите «Ограниченные настройки» для приложения в системных настройках")
+                    }
+                },
                 onGestureHintChange = { vis, hint ->
                     gestureVisible = vis
                     gestureHint = hint
@@ -1425,6 +1480,7 @@ private fun PlayerScreenImpl(
                     description = description,
                     poster = poster,
                     status = if (bufferingPct > 0) "Буферизация $bufferingPct%" else "Ожидание потока...",
+                    useOpaqueBackground = false,
                     onCancel = onBack
                 )
             }

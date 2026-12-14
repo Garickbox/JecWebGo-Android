@@ -37,7 +37,8 @@ object PlayActions {
         title: String,
         poster: String = "",
         description: String = "",
-        preferredFileIndex: Int? = null
+        preferredFileIndex: Int? = null,
+        forcePlay: Boolean = false
     ) {
         if (magnet.isBlank()) {
             ctx.toast("Magnet пуст")
@@ -85,6 +86,38 @@ object PlayActions {
                 idx = result.firstVideoIndex
                 fname = result.firstVideoName
                 android.util.Log.d("JecWeb", "playPhone: file=$fname idx=$idx hash=${hash.take(8)}")
+            }
+
+            // Несколько видеофайлов и пользователь ещё не выбрал: показываем список серий
+            // (с папками сезонов и кнопкой «Продолжить» сверху), а не играем вслепую.
+            if (!forcePlay && preferredFileIndex == null) {
+                try {
+                    val vfiles = TorrentRepository.getFiles(hash)
+                        .filter { f -> f.path.substringAfterLast(".", "").lowercase() in VIDEO_EXT }
+                        .sortedBy { it.path }
+                    if (vfiles.size > 1) {
+                        val saved = PlayLogStore.findMatch(ctx, magnet, hash)
+                        var contLabel: String? = null
+                        if (saved != null && saved.fileIndex > 0) {
+                            val pos = vfiles.indexOfFirst { it.id == saved.fileIndex }
+                            if (pos >= 0) {
+                                val finished = saved.duration > 0L && saved.position >= (saved.duration * 0.92).toLong()
+                                val target = if (finished && pos + 1 < vfiles.size) vfiles[pos + 1] else vfiles[pos]
+                                contLabel = (if (finished) "▶ Следующая серия: " else "▶ Продолжить: ") + target.path.substringAfterLast("/")
+                            }
+                        }
+                        com.garickbox.jecwebgo.ui.player.PendingPlayer.showFilePicker(
+                            com.garickbox.jecwebgo.ui.player.FilePickerRequest(
+                                magnet = magnet, title = title, poster = poster, description = description,
+                                hash = hash, files = vfiles, continueLabel = contLabel
+                            )
+                        )
+                        android.util.Log.d("JecWeb", "playPhone: multi-file (${vfiles.size}) -> series picker")
+                        return@launch
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("JecWeb", "series picker gate fail: ${e.message}")
+                }
             }
 
             // Восстановление сохранённой серии (и авто-переход к следующей, если текущая досмотрена >= 92%)

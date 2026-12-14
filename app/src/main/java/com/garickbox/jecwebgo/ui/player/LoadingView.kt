@@ -52,6 +52,7 @@ fun LoadingView(
     poster: String,
     status: String,
     loadingNonce: Long = 0L,
+    useOpaqueBackground: Boolean = true,
     onCancel: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -81,7 +82,8 @@ fun LoadingView(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // В плеере подложка (чёрный фон) отключается: постер/инфо плавают поверх поверхности видео
+    Box(Modifier.fillMaxSize().then(if (useOpaqueBackground) Modifier.background(Color.Black) else Modifier)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
 
             // ═══ 1. БОЛЬШОЙ ПОСТЕР (50% высоты экрана) ═══

@@ -578,13 +578,13 @@ internal fun BoxScope.PlayerControlsOverlay(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (audioTracksCount > 1) {
-                            OsdPillButton(icon = Icons.Filled.Audiotrack, label = "Звук", onClick = onOpenAudio)
+                            OsdPillButton(icon = Icons.Filled.Audiotrack, label = "Звук", iconOnly = true, onClick = onOpenAudio)
                         }
                         if (subTracksCount > 0) {
-                            OsdPillButton(icon = Icons.Filled.Subtitles, label = "Субтитры", onClick = onOpenSubs)
+                            OsdPillButton(icon = Icons.Filled.Subtitles, label = "Субтитры", iconOnly = true, onClick = onOpenSubs)
                         }
                         if (showSeriesButton) {
-                            OsdPillButton(icon = Icons.Filled.VideoLibrary, label = "Серии", onClick = onOpenSeries)
+                            OsdPillButton(icon = Icons.Filled.VideoLibrary, label = "Серии", iconOnly = true, onClick = onOpenSeries)
                         }
                     }
                 }
@@ -621,6 +621,7 @@ private fun OsdCircleButton(
 private fun OsdPillButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    iconOnly: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
@@ -639,7 +640,9 @@ private fun OsdPillButton(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(16.dp))
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        if (!iconOnly) {
+            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

@@ -114,7 +114,7 @@ fun Win95Checkbox(
                 "✓",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                color = Win95Colors.Black,
+                color = Win95Colors.Text,
                 fontFamily = FontFamily.Monospace,
                 lineHeight = 10.sp
             )
@@ -214,7 +214,7 @@ private fun Win95TitleButton(label: String, onClick: (() -> Unit)?) {
             .androidxClickable(remember { MutableInteractionSource() }) { onClick?.invoke() },
         contentAlignment = Alignment.Center
     ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = Win95Colors.Black)
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = Win95Colors.Text)
     }
 }
 
@@ -246,7 +246,7 @@ fun Win95SectionHeader(
         Text(
             if (collapsed) "▶" else "▼",
             fontSize = 9.sp,
-            color = Win95Colors.Black,
+            color = Win95Colors.Text,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier.width(12.dp)
         )
@@ -255,7 +255,7 @@ fun Win95SectionHeader(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
-            color = Win95Colors.Black
+            color = Win95Colors.Text
         )
         if (count.isNotBlank()) {
             Spacer(Modifier.width(4.dp))

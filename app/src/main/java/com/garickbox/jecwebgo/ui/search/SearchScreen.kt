@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.garickbox.jecwebgo.data.network.TmdbMovie
+import com.garickbox.jecwebgo.data.store.PlayLogStore
+import com.garickbox.jecwebgo.util.MagnetUtil
 import com.garickbox.jecwebgo.data.store.BookmarkStore
 import com.garickbox.jecwebgo.data.store.HistoryEntry
 import com.garickbox.jecwebgo.data.store.HistoryStore
@@ -85,6 +87,22 @@ fun SearchScreen(
     }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // Журнал воспроизведённых торрентов (PlayLogStore) для подсветки «смотрели»
+    var playedMagnets by remember { mutableStateOf(setOf<String>()) }
+    var playedHashes by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(s.items) {
+        // Перезагрузка журнала при каждом новом списке результатов: после просмотра
+        // и повторного поиска галочки должны появляться без пересоздания экрана.
+        val logs = runCatching { PlayLogStore.list(ctx) }.getOrDefault(emptyList())
+        playedMagnets = logs.mapNotNull { it.magnet.takeIf { m -> m.isNotBlank() } }.toSet()
+        playedHashes = logs.mapNotNull { it.hash.takeIf { h -> h.isNotBlank() } }.map { it.lowercase() }.toSet()
+    }
+    fun isWatchedMagnet(m: String): Boolean {
+        if (m in playedMagnets) return true
+        val h = MagnetUtil.hashOf(m)
+        return h.isNotBlank() && h in playedHashes
+    }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var showAi by remember { mutableStateOf(false) }
@@ -431,6 +449,7 @@ fun SearchScreen(
                                 item = it,
                                 isTv = isTv,
                                 isLowRam = isLowRam,
+                                isWatched = isWatchedMagnet(it.magnet),
                                 onPlayPhone = onPlayPhone,
                                 onDownload = onDownload,
                                 onBookmark = onBookmark,
@@ -572,6 +591,7 @@ fun SearchCard(
     item: SearchItem,
     isTv: Boolean = false,
     isLowRam: Boolean = false,
+    isWatched: Boolean = false,
     onPlayPhone: (SearchItem) -> Unit,
     onDownload: (SearchItem) -> Unit,
     onBookmark: (SearchItem) -> Unit,
@@ -580,14 +600,19 @@ fun SearchCard(
     onCastTvLongClick: (SearchItem) -> Unit = onCastTv
 ) {
     val cardColors = if (isTv) {
-        CardDefaults.cardColors(containerColor = TvCinema.Surface, contentColor = TvCinema.Text)
+        CardDefaults.cardColors(
+            containerColor = if (isWatched) TvCinema.SurfaceRaised else TvCinema.Surface,
+            contentColor = TvCinema.Text
+        )
     } else {
-        CardDefaults.cardColors()
+        CardDefaults.cardColors(
+            containerColor = if (isWatched) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+        )
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        border = if (isTv) BorderStroke(1.dp, TvCinema.BorderSubtle) else null,
+        border = if (isTv) BorderStroke(1.dp, if (isWatched) TvCinema.Accent else TvCinema.BorderSubtle) else null,
         colors = cardColors
     ) {
         if (isTv) {
@@ -626,6 +651,16 @@ fun SearchCard(
                         }
                         Text(item.sizeName, fontSize = 12.sp, color = TvCinema.Muted)
                         Text("▲ ${item.sid}", fontSize = 12.sp, color = TvCinema.Mint, fontWeight = FontWeight.Bold)
+                        if (isWatched) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(TvCinema.AccentSoft)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("✓", color = Color(0xFFD8CCFF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                     Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, color = Color.White)
                 }
@@ -665,7 +700,7 @@ fun SearchCard(
             }
         } else {
             Column(Modifier.padding(12.dp)) {
-                Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                Text((if (isWatched) "✓ " else "") + item.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (item.relased.isNotBlank()) Text("📅 ${item.relased}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

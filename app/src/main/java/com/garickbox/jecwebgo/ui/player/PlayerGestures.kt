@@ -76,21 +76,25 @@ internal fun PlayerGestureLayer(
                     },
                     onLongPress = {
                         if (!isTv && !curUiLocked) {
+                            // UI-лок — всегда по долгому тапу. TouchBlocker (accessibility)
+                            // лишь добавляет перехват системных жестов, когда выдан.
                             onLockEnabled()
                             vibrateShort(context)
-                            if (TouchBlockerService.isEnabled(context)) {
-                                TouchBlockerService.start(context)
-                                context.toast("🔒 Блокировка активна")
-                                android.util.Log.d("JecWeb", "TouchBlocker started")
-                            } else {
-                                onShowRestrictedDialog()
-                                android.util.Log.d("JecWeb", "TouchBlocker not enabled -> show restricted settings dialog")
-                            }
                             try {
                                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
                                 android.util.Log.d("JecWeb", "orientation LOCKED")
                             } catch (_: Exception) {}
                             android.util.Log.d("JecWeb", "UI lock ON")
+                            if (TouchBlockerService.isEnabled(context)) {
+                                TouchBlockerService.start(context)
+                                context.toast("🔒 Блокировка активна")
+                                android.util.Log.d("JecWeb", "TouchBlocker started")
+                            } else {
+                                // Нет accessibility-разрешения: UI уже залочен, объясняем
+                                // про «ограниченные настройки» (диалог один раз — см. PlayerScreen)
+                                onShowRestrictedDialog()
+                                android.util.Log.d("JecWeb", "TouchBlocker not enabled -> restricted dialog (UI locked anyway)")
+                            }
                         }
                     }
                 )

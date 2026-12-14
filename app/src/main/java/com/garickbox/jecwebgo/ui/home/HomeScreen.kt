@@ -67,12 +67,14 @@ import com.garickbox.jecwebgo.data.store.PlayLogStore
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.domain.TorrentRepository
 import com.garickbox.jecwebgo.ui.common.PlayActions
+import com.garickbox.jecwebgo.ui.common.UpdatePromptDialog
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.ui.player.PendingPlayer
 import com.garickbox.jecwebgo.util.Helpers
+import com.garickbox.jecwebgo.util.AppUpdater
 import com.garickbox.jecwebgo.util.MagnetUtil
 import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
@@ -839,6 +841,15 @@ fun HomeScreen(
         )
     }
 
+    // Автообновление с GitHub: тихая проверка при открытии главного экрана
+    var pendingUpdate by remember { mutableStateOf<AppUpdater.UpdateInfo?>(null) }
+    LaunchedEffect(Unit) {
+        AppUpdater.checkLatest(ctx)?.let { pendingUpdate = it }
+    }
+    pendingUpdate?.let { info ->
+        UpdatePromptDialog(info = info, onLater = { pendingUpdate = null })
+    }
+
     selected?.let { g ->
         val savedLog = if (isTv) matchLogForGroup(g) else null
         DetailsDialog(
@@ -1430,6 +1441,20 @@ private fun DetailsDialog(
     val primaryItem = sortedItems.firstOrNull()
     val descText = g.description.ifBlank { primaryItem?.description.orEmpty() }
 
+    // Журнал: какие раздачи уже запускались (magnet/hash) — подсветка строк «✓»
+    var playedMagnets by remember { mutableStateOf(setOf<String>()) }
+    var playedHashes by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(g) {
+        val logs = runCatching { PlayLogStore.list(ctx) }.getOrDefault(emptyList())
+        playedMagnets = logs.mapNotNull { it.magnet.takeIf { m -> m.isNotBlank() } }.toSet()
+        playedHashes = logs.mapNotNull { it.hash.takeIf { h -> h.isNotBlank() } }.map { it.lowercase() }.toSet()
+    }
+    fun isItemPlayed(it: TorrentItem): Boolean {
+        if (it.magnet in playedMagnets) return true
+        val h = MagnetUtil.hashOf(it.magnet)
+        return h.isNotBlank() && h in playedHashes
+    }
+
     LaunchedEffect(Unit) {
         delay(80)
         runCatching { playBtnFocus.requestFocus() }
@@ -1535,6 +1560,11 @@ private fun DetailsDialog(
                 files = filesFor,
                 loading = loadingFiles,
                 onDismiss = { pickerFor = null },
+                onPlay = { f ->
+                    pickerFor = null
+                    onClose()
+                    PlayActions.playPhone(ctx, scope, it.magnet, it.title, it.poster, it.description, preferredFileIndex = f.id)
+                },
                 onConfirm = { picked ->
                     val h = pickerHash.ifBlank { MagnetUtil.hashOf(it.magnet) }
                     picked.forEach { f ->
@@ -1920,7 +1950,7 @@ private fun DetailsDialog(
                                 .fillMaxWidth()
                                 .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(TvCinema.Surface)
+                                .background(if (isItemPlayed(item)) TvCinema.AccentSoft else TvCinema.Surface)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null
@@ -1958,6 +1988,16 @@ private fun DetailsDialog(
                                         Text(item.size, color = TvCinema.Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                                     }
                                     Text("▲ ${item.seeds}", color = TvCinema.Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    if (isItemPlayed(item)) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(TvCinema.Mint)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("✓", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                                 Text(
                                     text = item.title,
@@ -2083,9 +2123,9 @@ private fun DetailsDialog(
                         HorizontalDivider()
                     }
                     lazyItemsIndexed(sortedItems, key = { idx, it -> "p_${it.magnet.hashCode()}_$idx" }) { _, item ->
-                        Row(Modifier.fillMaxWidth().padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().background(if (isItemPlayed(item)) TvCinema.SurfaceRaised else Color.Transparent).padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(buildSpec(item), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text((if (isItemPlayed(item)) "✓ " else "") + buildSpec(item), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 Text(item.title, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.width(6.dp))

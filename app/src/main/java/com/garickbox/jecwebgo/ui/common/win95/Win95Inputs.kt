@@ -103,7 +103,7 @@ fun Win95Radio(
         contentAlignment = Alignment.Center
     ) {
         if (selected) {
-            Box(Modifier.size(6.dp).background(Win95Colors.Black, CircleShape))
+            Box(Modifier.size(6.dp).background(Win95Colors.Navy, CircleShape))
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.garickbox.jecwebgo.ui.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,7 +16,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.garickbox.jecwebgo.domain.TorrentFile
+import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.tvFocusable
+import com.garickbox.jecwebgo.data.store.PlayLogStore
+import com.garickbox.jecwebgo.ui.player.PendingPlayer
 
 @Composable
 fun FilePickerDialog(
@@ -23,7 +27,8 @@ fun FilePickerDialog(
     files: List<TorrentFile>,
     loading: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (List<TorrentFile>) -> Unit
+    onConfirm: (List<TorrentFile>) -> Unit,
+    onPlay: ((TorrentFile) -> Unit)? = null
 ) {
     val selected = remember { mutableStateMapOf<Int, Boolean>() }
 
@@ -179,6 +184,14 @@ fun FilePickerDialog(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f)
                     ) { Text("Отмена") }
+                    if (onPlay != null) {
+                        val firstPicked = files.firstOrNull { selected[it.id] == true }
+                        Button(
+                            onClick = { firstPicked?.let { onPlay(it) } },
+                            modifier = Modifier.weight(1f).tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f),
+                            enabled = firstPicked != null
+                        ) { Text("▶ Играть") }
+                    }
                     Button(
                         onClick = {
                             val picked = files.filter { selected[it.id] == true }
@@ -188,6 +201,96 @@ fun FilePickerDialog(
                         enabled = selected.count { it.value } > 0
                     ) { Text("В очередь") }
                 }
+            }
+        }
+    }
+}
+
+/** Список серий перед воспроизведением: папки сезонов, тап по файлу — смотреть; сверху «Продолжить», если смотрели раньше. */
+@Composable
+fun SeriesPickerHost(onDismissBack: () -> Unit) {
+    val req by PendingPlayer.filePickerRequest.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val r = req ?: return
+    // Какие серии этой раздачи уже смотрели (watchedIndices/episodePositions/fileName)
+    var watchedFileIds by remember(r) { mutableStateOf(setOf<Int>()) }
+    var watchedFileNames by remember(r) { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(r) {
+        val e = runCatching { PlayLogStore.findMatch(ctx, r.magnet, r.hash) }.getOrNull()
+        if (e != null) {
+            val ids = HashSet<Int>()
+            ids.addAll(e.watchedIndices)
+            ids.addAll(e.episodePositions.keys)
+            if (e.fileIndex > 0) ids.add(e.fileIndex)
+            watchedFileIds = ids
+            watchedFileNames = if (e.fileName.isNotBlank()) setOf(e.fileName) else emptySet()
+        }
+    }
+    Dialog(onDismissRequest = {
+        PendingPlayer.clearFilePicker()
+        onDismissBack()
+    }) {
+        Card(Modifier.fillMaxWidth().padding(8.dp)) {
+            Column(Modifier.padding(12.dp)) {
+                Text(r.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (r.continueLabel != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            PendingPlayer.clearFilePicker()
+                            PlayActions.playPhone(ctx, scope, r.magnet, r.title, r.poster, r.description, forcePlay = true)
+                        },
+                        modifier = Modifier.fillMaxWidth().tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f)
+                    ) { Text(r.continueLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Spacer(Modifier.height(4.dp))
+                    Text("или выберите серию ниже:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(8.dp))
+                val grouped = r.files.groupBy { f -> f.path.substringBeforeLast("/", "").ifBlank { "Корень" } }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    grouped.forEach { (folder, files) ->
+                        item(key = "folder_$folder") {
+                            Text(
+                                "📁 $folder",
+                                fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                            )
+                        }
+                        items(files, key = { it.id }) { f ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (f.id in watchedFileIds || f.path.substringAfterLast("/") in watchedFileNames)
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        else MaterialTheme.colorScheme.surface
+                                    )
+                                    .tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f)
+                                    .clickable {
+                                        PendingPlayer.clearFilePicker()
+                                        PlayActions.playPhone(ctx, scope, r.magnet, r.title, r.poster, r.description, preferredFileIndex = f.id, forcePlay = true)
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if (f.id in watchedFileIds || f.path.substringAfterLast("/") in watchedFileNames) "✓" else "▶", Modifier.padding(end = 8.dp), fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.path.substringAfterLast("/"), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(formatSize(f.length), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        PendingPlayer.clearFilePicker()
+                        onDismissBack()
+                    },
+                    modifier = Modifier.fillMaxWidth().tvFocusable(cornerRadius = 8.dp, scaleOnFocus = 1.02f)
+                ) { Text("Отмена") }
             }
         }
     }

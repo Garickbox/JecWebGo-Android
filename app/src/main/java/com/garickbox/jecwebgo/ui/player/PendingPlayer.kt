@@ -1,9 +1,21 @@
 package com.garickbox.jecwebgo.ui.player
 
+import com.garickbox.jecwebgo.domain.TorrentFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/** Запрос выбора серии: раздача с несколькими видеофайлами — Play открывает список, а не играет вслепую. */
+data class FilePickerRequest(
+    val magnet: String,
+    val title: String,
+    val poster: String = "",
+    val description: String = "",
+    val hash: String = "",
+    val files: List<TorrentFile> = emptyList(),
+    val continueLabel: String? = null
+)
 
 data class PlayerRequest(
     val url: String = "",
@@ -61,4 +73,9 @@ object PendingPlayer {
         }
     }
     fun consume() { _data.value = null }
+
+    private val _filePickerRequest = MutableStateFlow<FilePickerRequest?>(null)
+    val filePickerRequest: StateFlow<FilePickerRequest?> = _filePickerRequest.asStateFlow()
+    fun showFilePicker(req: FilePickerRequest) { _filePickerRequest.value = req }
+    fun clearFilePicker() { _filePickerRequest.value = null }
 }

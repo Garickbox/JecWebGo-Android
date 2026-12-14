@@ -101,6 +101,15 @@ class MainActivity : ComponentActivity() {
     private var handoffTorrent by mutableStateOf<ByteArray?>(null)
     private var handoffTitle by mutableStateOf("")
 
+    private var wasInPip = false
+    private val pipReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            if (intent?.action == "com.garickbox.jecwebgo.PIP_TOGGLE") {
+                com.garickbox.jecwebgo.ui.player.PipState.command.value = "toggle"
+            }
+        }
+    }
+
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         try {
@@ -122,6 +131,17 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         requestRuntimePermissions()
         setupPip()
+        try {
+            val pipFilter = android.content.IntentFilter("com.garickbox.jecwebgo.PIP_TOGGLE")
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(pipReceiver, pipFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(pipReceiver, pipFilter)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("JecWeb", "pip receiver fail: ${e.message}")
+        }
         // Warmup: фоновая загрузка tmdb_movies.json (~52 MB) только на устройствах с достаточной RAM
         // (на 32-bit Android TV с 1 ГБ RAM парсинг 52 МБ JSON при старте вызывает фризы главной ленты).
         if (!TvSupport.isTvHardware(this) && !TvSupport.isLowRam(this)) {
@@ -236,6 +256,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 val nav = rememberNavController()
+                // Выбор серии при нескольких видеофайлах (Play -> список с папками сезонов)
+                com.garickbox.jecwebgo.ui.home.SeriesPickerHost(
+                    onDismissBack = {
+                        if (nav.currentDestination?.route == "player") {
+                            try { nav.popBackStack() } catch (_: Exception) {}
+                        }
+                    }
+                )
                 val pagerState = rememberPagerState(pageCount = { tabs.size })
                 var tvPageIdx by remember { mutableIntStateOf(0) }
                 val homeVm: HomeViewModel = viewModel()
@@ -304,8 +332,15 @@ class MainActivity : ComponentActivity() {
                         layoutReloadKey.intValue++
                     }
                 }
-                val hideNavBar = (subRoute == "player"
-                    && (playerRequest?.loading == true || playerRequest?.isPlaying == true)) || homeDetailOpen
+                // Бар прячем на плеере ВСЕГДА (пауза/буферизация — не повод его показывать),
+                // на модалке деталей и на время запуска плеера с карточки.
+                val hideNavBar = subRoute == "player" || homeDetailOpen || playerRequest?.loading == true
+                // Иконка кнопки в PiP-окошке следует за состоянием игры
+                LaunchedEffect(playerRequest?.isPlaying, com.garickbox.jecwebgo.ui.player.PipState.isInPip.value) {
+                    if (com.garickbox.jecwebgo.ui.player.PipState.isInPip.value) {
+                        this@MainActivity.refreshPipParams(playerRequest?.isPlaying == true)
+                    }
+                }
                 val overscanPad = if (isTvUi && subRoute != "player") {
                     TvSupport.overscanPaddingDp(appSettings.tv_overscan_pct)
                 } else 0.dp
@@ -450,7 +485,9 @@ class MainActivity : ComponentActivity() {
                             composable("empty") {}
                             composable("settings") {
                                 SettingsScreen(
-                                    onBack = { nav.popBackStack() },
+                                    onBack = {
+                                        if (!nav.popBackStack()) nav.navigate("empty") { launchSingleTop = true }
+                                    },
                                     onSettingsChanged = { appSettings = SettingsStore.load(this@MainActivity) },
                                     bottomBarHeight = effectiveBottomBarHeight,
                                     isTv = isTvUi
@@ -458,7 +495,9 @@ class MainActivity : ComponentActivity() {
                             }
                             composable("about") {
                                 AboutScreen(
-                                    onBack = { nav.popBackStack() },
+                                    onBack = {
+                                        if (!nav.popBackStack()) nav.navigate("empty") { launchSingleTop = true }
+                                    },
                                     bottomBarHeight = effectiveBottomBarHeight,
                                     isTv = isTvUi
                                 )
@@ -466,7 +505,9 @@ class MainActivity : ComponentActivity() {
                             composable("player") {
                                 val pr = playerRequest
                                 if (pr == null) {
-                                    LaunchedEffect(Unit) { nav.popBackStack() }
+                                    LaunchedEffect(Unit) {
+                                        if (!nav.popBackStack()) nav.navigate("empty") { launchSingleTop = true }
+                                    }
                                 } else if (pr.loading) {
                                     LoadingView(
                                         title = pr.title,
@@ -476,7 +517,7 @@ class MainActivity : ComponentActivity() {
                                         loadingNonce = pr.loadingNonce,
                                         onCancel = {
                                             PendingPlayer.consume()
-                                            nav.popBackStack()
+                                            if (!nav.popBackStack()) nav.navigate("empty") { launchSingleTop = true }
                                         }
                                     )
                                 } else if (pr.error != null) {
@@ -486,7 +527,7 @@ class MainActivity : ComponentActivity() {
                                         onRetry = null,
                                         onBack = {
                                             PendingPlayer.consume()
-                                            nav.popBackStack()
+                                            if (!nav.popBackStack()) nav.navigate("empty") { launchSingleTop = true }
                                         }
                                     )
                                 } else {
@@ -502,7 +543,8 @@ class MainActivity : ComponentActivity() {
                                         magnet = pr.magnet,
                                         onBack = {
                                             PendingPlayer.consume()
-                                            nav.popBackStack()
+                                            // Стек пуст (плеер был корнем) — назад в приложение, не в лаунчер
+                                            if (!nav.popBackStack()) nav.navigate("empty") { launchSingleTop = true }
                                         }
                                     )
                                 }
@@ -645,15 +687,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        try { unregisterReceiver(pipReceiver) } catch (_: Exception) {}
+        super.onDestroy()
+    }
+
+    private fun buildPipParams(playing: Boolean): android.app.PictureInPictureParams {
+        val builder = android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(android.util.Rational(16, 9))
+        try {
+            // Кнопка паузы/игры в PiP-окошке (RemoteAction -> broadcast -> PipState.command)
+            val intent = android.content.Intent("com.garickbox.jecwebgo.PIP_TOGGLE").setPackage(packageName)
+            val pi = android.app.PendingIntent.getBroadcast(
+                this, 1001, intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val iconRes = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            val action = android.app.RemoteAction(
+                android.graphics.drawable.Icon.createWithResource(this, iconRes),
+                if (playing) "Пауза" else "Играть",
+                if (playing) "Пауза" else "Играть",
+                pi
+            )
+            builder.setActions(listOf(action))
+        } catch (e: Exception) {
+            android.util.Log.e("JecWeb", "pip actions fail: ${e.message}")
+        }
+        return builder.build()
+    }
+
+    private fun refreshPipParams(playing: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            try { setPictureInPictureParams(buildPipParams(playing)) } catch (_: Exception) {}
+        }
+    }
+
     private fun setupPip() {
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             try {
                 // НЕ ставим setAutoEnterEnabled вообще — default = false.
                 // PiP только явно через enterPictureInPictureMode() в onUserLeaveHint.
-                val params = android.app.PictureInPictureParams.Builder()
-                    .setAspectRatio(android.util.Rational(16, 9))
-                    .build()
-                setPictureInPictureParams(params)
+                setPictureInPictureParams(buildPipParams(playing = false))
                 android.util.Log.d("JecWeb", "PiP configured: default autoEnter=false")
             } catch (e: Exception) {
                 android.util.Log.e("JecWeb", "setupPip fail: ${e.message}")
@@ -683,10 +757,7 @@ class MainActivity : ComponentActivity() {
         }
         if (android.os.Build.VERSION.SDK_INT < 26) return
         try {
-            val params = android.app.PictureInPictureParams.Builder()
-                .setAspectRatio(android.util.Rational(16, 9))
-                .build()
-            val ok = enterPictureInPictureMode(params)
+            val ok = enterPictureInPictureMode(buildPipParams(playing = true))
             android.util.Log.d("JecWeb", "enterPip explicit: VLC playing, ok=$ok")
         } catch (e: Exception) {
             android.util.Log.e("JecWeb", "enterPip fail: ${e.message}")
@@ -719,7 +790,45 @@ class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPip: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPip, newConfig)
         com.garickbox.jecwebgo.ui.player.PipState.isInPip.value = isInPip
+        if (isInPip) {
+            wasInPip = true
+        } else if (wasInPip) {
+            // Выход из PiP: разворот в фулскрин (RESUMED) или закрытие окна (STOPPED)?
+            // Порядок колбэков зависит от прошивки (MIUI может сначала onStop, где isInPip
+            // ещё true) — проверяем состояние жизненного цикла с задержкой: развёрнутая
+            // активити за это время успеет подняться, закрытая останется остановленной.
+            window.decorView.postDelayed({
+                val st = lifecycle.currentState
+                android.util.Log.d("JecWeb", "PiP exit check: state=$st wasInPip=$wasInPip")
+                if (wasInPip && !com.garickbox.jecwebgo.ui.player.PipState.isInPip.value &&
+                    !st.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                    handlePipClosed()
+                }
+            }, 600)
+        }
         android.util.Log.d("JecWeb", "PiP mode=$isInPip")
+    }
+
+    private fun handlePipClosed() {
+        if (!wasInPip) return
+        wasInPip = false
+        val stopper = com.garickbox.jecwebgo.ui.player.PipState.playerStopper
+        android.util.Log.d("JecWeb", "PiP closed -> stopper=${stopper != null}")
+        // Прямой стоп: Compose-эффект на command при остановленной активити
+        // выполнится только при возврате — звук/видео в фоне недопустимы.
+        stopper?.invoke()
+        com.garickbox.jecwebgo.ui.player.PipState.command.value = "stop"
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Закрыли PiP-окошко (X): активность остановлена — стопим плеер, иначе звук
+        // продолжит играть в фоне. (Home из PiP: isInPip ещё true — не трогаем.
+        // Если прошивка сначала шлёт onStop, а потом modeChanged(false) — ветка
+        // пропустит, но сработает отложенная проверка в onPictureInPictureModeChanged.)
+        if (wasInPip && !com.garickbox.jecwebgo.ui.player.PipState.isInPip.value) {
+            handlePipClosed()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

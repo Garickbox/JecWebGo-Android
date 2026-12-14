@@ -28,6 +28,8 @@ import com.garickbox.jecwebgo.ui.common.win95.Win95Button
 import com.garickbox.jecwebgo.ui.common.win95.Win95TitleBar
 import com.garickbox.jecwebgo.ui.common.win95.win95Bevel
 import com.garickbox.jecwebgo.ui.theme.Win95Colors
+import com.garickbox.jecwebgo.ui.common.UpdatePromptDialog
+import com.garickbox.jecwebgo.util.AppUpdater
 import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.launch
 
@@ -40,6 +42,8 @@ fun AboutScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
+    var manualChecking by remember { mutableStateOf(false) }
+    var manualUpdate by remember { mutableStateOf<AppUpdater.UpdateInfo?>(null) }
     var version by remember { mutableStateOf("?") }
     var dbCount by remember { mutableIntStateOf(0) }
 
@@ -223,6 +227,26 @@ fun AboutScreen(
                         fontFamily = FontFamily.Monospace,
                         color = Win95Colors.TextDim
                     )
+                    Spacer(Modifier.height(6.dp))
+                    Win95Button(
+                        onClick = {
+                            if (manualChecking) return@Win95Button
+                            manualChecking = true
+                            scope.launch {
+                                val info = AppUpdater.checkLatest(ctx, force = true)
+                                manualChecking = false
+                                if (info != null) manualUpdate = info else ctx.toast("Установлена последняя версия")
+                            }
+                        },
+                        enabled = !manualChecking,
+                        modifier = Modifier.fillMaxWidth().height(24.dp)
+                    ) {
+                        Text(
+                            if (manualChecking) "⏳ Проверка..." else "🔄 Проверить обновления",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
 
@@ -376,6 +400,10 @@ fun AboutScreen(
                 AboutStatusSeg("О программе", Modifier.weight(1f))
             }
         }
+    }
+
+    manualUpdate?.let { info ->
+        UpdatePromptDialog(info = info, onLater = { manualUpdate = null })
     }
 }
 
