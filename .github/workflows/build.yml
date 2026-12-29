@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -66,4 +67,13 @@ jobs:
             [ -n "$tag" ] || continue
             echo "Deleting old release $tag"
             gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done
+      - name: Prune old workflow runs (keep latest 3 per workflow)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run list --repo "${{ github.repository }}" --limit 500 --json databaseId,workflowName,status,createdAt \
+            --jq '[.[] | select(.status == "completed")] | group_by(.workflowName) | map(sort_by(.createdAt) | reverse | .[3:]) | flatten | .[].databaseId' | while read -r id; do
+            [ -n "$id" ] || continue
+            gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" >/dev/null 2>&1 || true
           done
