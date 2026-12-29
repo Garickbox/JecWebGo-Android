@@ -857,9 +857,10 @@ fun HomeScreen(
         )
     }
 
-    // Автообновление с GitHub: тихая проверка при открытии главного экрана
+    // Автообновление с GitHub: тихая фоновая проверка не чаще раза в 24 часа после отрисовки UI
     var pendingUpdate by remember { mutableStateOf<AppUpdater.UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
+        delay(4_000L)
         AppUpdater.checkLatest(ctx)?.let { pendingUpdate = it }
     }
     pendingUpdate?.let { info ->

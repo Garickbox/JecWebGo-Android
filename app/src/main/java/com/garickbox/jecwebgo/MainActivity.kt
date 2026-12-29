@@ -156,10 +156,14 @@ class MainActivity : ComponentActivity() {
         if (!TvSupport.isTvHardware(this) && !TvSupport.isLowRam(this)) {
             lifecycleScope.launch(Dispatchers.IO) {
                 try {
+                    kotlinx.coroutines.delay(10_000L)
                     val t0 = System.currentTimeMillis()
                     val data = TmdbCache.load(applicationContext)
                     val ms = System.currentTimeMillis() - t0
                     android.util.Log.d("JecWeb", "warmup: ${data?.movies?.size ?: 0} movies, ${data?.top_actors?.size ?: 0} actors in ${ms}ms")
+                    if (com.garickbox.jecwebgo.data.network.TmdbRepository.shouldAutoRefresh(applicationContext, data)) {
+                        com.garickbox.jecwebgo.data.network.TmdbRepository.refresh(applicationContext)
+                    }
                 } catch (e: Exception) {
                     android.util.Log.e("JecWeb", "warmup fail: ${e.message}")
                 }

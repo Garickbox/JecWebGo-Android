@@ -52,7 +52,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     items = grouped, loading = false,
                     error = if (grouped.isEmpty()) "База пуста. Обновите данные." else null
                 )
-                if (_state.value.lastUpdate.isBlank()) updateDateFromMeta(fetchRemote = true)
+                if (_state.value.lastUpdate.isBlank()) updateDateFromMeta(fetchRemote = false)
+                if (DataRepository.shouldAutoRefresh(getApplication())) {
+                    viewModelScope.launch {
+                        kotlinx.coroutines.delay(2_000L)
+                        val fresh = DataRepository.refresh(getApplication())
+                        if (fresh.isNotEmpty()) {
+                            val freshKey = fresh.size * 31 + (fresh.firstOrNull()?.magnet?.hashCode() ?: 0)
+                            if (freshKey != cachedFromHash) {
+                                val g = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { group(fresh) }
+                                cachedGroups = g
+                                cachedFromHash = freshKey
+                                _state.update { it.copy(items = g, error = null) }
+                            }
+                            updateDateFromMeta(fetchRemote = true)
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 android.util.Log.e("JecWeb", "HomeVM load fail: ${e.message}")
                 _state.value = _state.value.copy(loading = false, error = e.message)

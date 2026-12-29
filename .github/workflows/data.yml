@@ -1,9 +1,11 @@
 name: data
 on:
   schedule:
-    - cron: '0 3 * * *'      # 03:00 UTC = 06:00 MSK
-    - cron: '0 15 * * *'     # 15:00 UTC = 18:00 MSK (резерв)
+    - cron: '0 3 * * *'      # 03:00 UTC = 06:00 MSK (1x/day)
   workflow_dispatch:
+concurrency:
+  group: data-update
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -46,7 +48,7 @@ jobs:
           git remote add origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
           git fetch -q origin data || true
           git checkout -q -B data origin/data 2>/dev/null || git checkout -q --orphan data
-          cp ~/work/JecWebGo-Android/JecWebGo-Android/scripts/torrents.json . 2>/dev/null || cp $GITHUB_WORKSPACE/scripts/torrents.json .
+          cp "$GITHUB_WORKSPACE/scripts/torrents.json" .
           cp $GITHUB_WORKSPACE/scripts/meta.json . 2>/dev/null || echo 'no meta.json'
           cp $GITHUB_WORKSPACE/scripts/api_cache.json . 2>/dev/null || echo 'no api_cache.json'
           cp $GITHUB_WORKSPACE/scripts/enrich_state_kp.json . 2>/dev/null || true
@@ -58,4 +60,3 @@ jobs:
           git commit -q -m "data: $(date -u +%F_%H:%M)" || echo "no changes"
           git push -f origin data
 
-# touch: 2026-11-12 08:18 UTC (cron re-register)

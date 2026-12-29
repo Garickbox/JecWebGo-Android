@@ -20,6 +20,7 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 object DoubleOrEmptySerializer : KSerializer<Double> {
     override val descriptor = PrimitiveSerialDescriptor("DoubleOrEmpty", PrimitiveKind.DOUBLE)
@@ -79,11 +80,14 @@ data class MetaInfo(
 object DataRepository {
     private const val URL = "https://raw.githubusercontent.com/Garickbox/JecWebGo-Android/data/torrents.json"
     private const val FNAME = "torrents.json"
-    private const val MAX_AGE_MS = 60L * 60 * 1000  // 1 час
+    private const val MAX_AGE_MS = 24L * 60 * 60 * 1000  // 24 часа
+    private const val PREFS = "jecweb_data_sync"
+    private const val KEY_LAST_CHECK = "last_check_ms"
+    private val refreshInFlight = AtomicBoolean(false)
 
     private val client = HttpClient.client.newBuilder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request()
             val resp = chain.proceed(req)
@@ -144,6 +148,19 @@ object DataRepository {
         return if (f.exists()) System.currentTimeMillis() - f.lastModified() else Long.MAX_VALUE
     }
 
+    private fun markChecked(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+    }
+
+    fun shouldAutoRefresh(ctx: Context): Boolean {
+        val now = System.currentTimeMillis()
+        val lastCheck = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_CHECK, 0L)
+        if (now - lastCheck < MAX_AGE_MS) return false
+        return cacheAge(ctx) > MAX_AGE_MS
+    }
+
     suspend fun loadMeta(ctx: Context): MetaInfo? = withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder().url("https://raw.githubusercontent.com/Garickbox/JecWebGo-Android/data/meta.json").build()
@@ -157,6 +174,8 @@ object DataRepository {
 
     @OptIn(ExperimentalSerializationApi::class)
     suspend fun refresh(ctx: Context): List<TorrentItem> = withContext(Dispatchers.IO) {
+        if (!refreshInFlight.compareAndSet(false, true)) return@withContext loadCached(ctx)
+        markChecked(ctx)
         val target = file(ctx)
         val tmp = File(ctx.filesDir, "$FNAME.tmp")
         try {
@@ -186,11 +205,13 @@ object DataRepository {
         } catch (_: Exception) {
             runCatching { tmp.delete() }
             loadCached(ctx)
+        } finally {
+            refreshInFlight.set(false)
         }
     }
 
     suspend fun load(ctx: Context): List<TorrentItem> = withContext(Dispatchers.IO) {
-        val age = cacheAge(ctx)
-        if (age > MAX_AGE_MS) refresh(ctx) else loadCached(ctx)
+        val cached = loadCached(ctx)
+        if (cached.isNotEmpty()) cached else refresh(ctx)
     }
 }

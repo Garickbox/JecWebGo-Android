@@ -2,7 +2,18 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'scripts/**'
+      - '.ping'
+      - '.github/workflows/data.yml'
+      - '.github/workflows/tmdb_data.yml'
+      - '.github/workflows/ping-test.yml'
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -16,7 +27,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      # Кэш Gradle; версию берём из gradle/wrapper (единая для локальной сборки и CI)
       - uses: gradle/actions/setup-gradle@v4
       - name: Fetch TorrServer arm7 for 32-bit Android TV
         run: |
@@ -37,6 +47,7 @@ jobs:
           name: jecweb-debug-${{ github.run_number }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
@@ -46,3 +57,13 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prune old releases (keep latest 3)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release list --repo "${{ github.repository }}" --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' | while read -r tag; do
+            [ -n "$tag" ] || continue
+            echo "Deleting old release $tag"
+            gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          done

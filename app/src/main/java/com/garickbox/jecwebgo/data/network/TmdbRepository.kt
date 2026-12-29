@@ -15,6 +15,7 @@ import okhttp3.Request
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Serializable
 data class TmdbGenre(val id: Int, val name: String, val emoji: String = "")
@@ -154,9 +155,13 @@ object TmdbRepository {
     private const val ACTOR_BASE = "https://cdn.jsdelivr.net/gh/Garickbox/JecWebGo-Android@data/posters_actors/"
     private const val FNAME = "tmdb_movies.json"
     private const val MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+    private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+    private const val PREFS = "jecweb_tmdb_sync"
+    private const val KEY_LAST_CHECK = "last_check_ms"
     private const val MIN_MOVIES = 9000
+    private val refreshInFlight = AtomicBoolean(false)
 
-    private val client = HttpClient.newDerivedClient(connectSec = 20, readSec = 90)
+    private val client = HttpClient.newDerivedClient(connectSec = 10, readSec = 45)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private fun file(ctx: Context) = File(ctx.filesDir, FNAME)
@@ -175,11 +180,27 @@ object TmdbRepository {
         return if (f.exists()) System.currentTimeMillis() - f.lastModified() else Long.MAX_VALUE
     }
 
+    private fun markChecked(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+    }
+
+    fun shouldAutoRefresh(ctx: Context, cached: TmdbData? = null): Boolean {
+        val now = System.currentTimeMillis()
+        val lastCheck = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_CHECK, 0L)
+        if (now - lastCheck < CHECK_INTERVAL_MS) return false
+        val isOldSchema = cached != null && (cached.top_actors.isEmpty() || cached.movies.size < MIN_MOVIES)
+        return cacheAge(ctx) > MAX_AGE_MS || isOldSchema
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     suspend fun refresh(
         ctx: Context,
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): TmdbData? = withContext(Dispatchers.IO) {
+        if (!refreshInFlight.compareAndSet(false, true)) return@withContext loadCached(ctx)
+        markChecked(ctx)
         val target = file(ctx)
         val tmp = File(ctx.filesDir, "$FNAME.tmp")
         try {
@@ -221,6 +242,8 @@ object TmdbRepository {
             runCatching { tmp.delete() }
             android.util.Log.e("JecWeb", "Tmdb refresh fail: ${e.message}")
             loadCached(ctx)
+        } finally {
+            refreshInFlight.set(false)
         }
     }
 
@@ -229,10 +252,12 @@ object TmdbRepository {
         onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): TmdbData? = withContext(Dispatchers.IO) {
         val cached = loadCached(ctx)
-        val isOldSchema = cached == null || cached.top_actors.isEmpty() || cached.movies.size < MIN_MOVIES
-        val isStale = cacheAge(ctx) > MAX_AGE_MS
-        android.util.Log.d("JecWeb", "Tmdb load: cached=${cached?.movies?.size ?: 0} oldSchema=$isOldSchema stale=$isStale")
-        if (isStale || isOldSchema) refresh(ctx, onProgress) else cached
+        if (cached != null && cached.movies.isNotEmpty()) {
+            android.util.Log.d("JecWeb", "Tmdb load (cache-first): ${cached.movies.size} movies")
+            cached
+        } else {
+            refresh(ctx, onProgress)
+        }
     }
 
     private const val WORKER_BASE = "https://ai-jecweb.garickwot.workers.dev"

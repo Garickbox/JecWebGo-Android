@@ -22,7 +22,13 @@ object AppUpdater {
 
     private const val API_LATEST = "https://api.github.com/repos/Garickbox/JecWebGo-Android/releases/latest"
     private const val PREFS = "app_update"
+    private const val KEY_LAST_CHECK = "last_check_ms"
+    private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
     private const val UA = "JecWebGo-Updater"
+
+    private val checkClient by lazy {
+        HttpClient.newDerivedClient(connectSec = 5, readSec = 8, writeSec = 5, callSec = 10)
+    }
 
     data class UpdateInfo(
         val build: Int,
@@ -46,10 +52,25 @@ object AppUpdater {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("dismissed_build", build).apply()
     }
 
-    /** null — свежее нет / уже отклоняли эту сборку / сеть недоступна. force=true игнорирует «Позже». */
+    /** null — свежее нет / проверка была <24ч назад / уже отклоняли / сеть недоступна. force=true игнорирует лимит и «Позже». */
     suspend fun checkLatest(ctx: Context, force: Boolean = false): UpdateInfo? = withContext(Dispatchers.IO) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (!force && now - prefs.getLong(KEY_LAST_CHECK, 0L) < CHECK_INTERVAL_MS) {
+            return@withContext null
+        }
+        prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
         try {
-            val json = HttpClient.get(API_LATEST, ua = UA)
+            val req = Request.Builder()
+                .url(API_LATEST)
+                .header("User-Agent", UA)
+                .header("Accept", "application/json")
+                .build()
+            val json = checkClient.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return@withContext null
+                r.body?.string().orEmpty()
+            }
+            if (json.isBlank()) return@withContext null
             val root = JSONObject(json)
             val tag = root.optString("tag_name")
             val build = Regex("build-(\\d+)").find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()
