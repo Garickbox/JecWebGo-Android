@@ -150,13 +150,22 @@ object SearchRepository {
             val hash = o["info_hash"]?.jsonPrimitive?.contentOrNull?.lowercase() ?: return@mapNotNull null
             if (hash.length != 40) return@mapNotNull null
             val size = o["size"]?.jsonPrimitive?.longTol() ?: 0L
+            val title = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val baseMagnet = buildString {
+                append("magnet:?xt=urn:btih:")
+                append(hash)
+                if (title.isNotBlank()) {
+                    append("&dn=")
+                    append(java.net.URLEncoder.encode(title, "UTF-8"))
+                }
+            }
             SearchItem(
-                title = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                title = title,
                 size = size,
                 sizeName = if (size > 0) formatSize(size) else "",
                 sid = o["id"]?.jsonPrimitive?.intTol() ?: 0,
                 pir = o["seeders"]?.jsonPrimitive?.intTol() ?: 0,
-                magnet = "magnet:?xt=urn:btih:$hash"
+                magnet = com.garickbox.jecwebgo.util.MagnetUtil.enrich(baseMagnet)
             )
         }.sortedByDescending { it.pir }
     }

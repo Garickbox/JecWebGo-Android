@@ -39,7 +39,9 @@ class SearchRepositoryTest {
         val body = """[{"id":"7349687","name":"The Matrix (1999) 1080p YIFY","info_hash":"D7A46713EAEE18C746B3254B7D1492A50FD9D6CE","seeders":"944","size":"1992277407","imdb":"tt0133093"},{"id":"1","name":"Битая раздача без хэша"}]"""
         val items = SearchRepository.parseApibay(body)
         assertEquals(1, items.size)
-        assertEquals("magnet:?xt=urn:btih:d7a46713eaee18c746b3254b7d1492a50fd9d6ce", items[0].magnet)
+        assertTrue(items[0].magnet.startsWith("magnet:?xt=urn:btih:d7a46713eaee18c746b3254b7d1492a50fd9d6ce"))
+        assertTrue(items[0].magnet.contains("&dn=The+Matrix+%281999%29+1080p+YIFY"))
+        assertTrue(items[0].magnet.contains("&tr=udp://tracker.opentrackr.org:1337/announce"))
         assertEquals(944, items[0].pir)
         assertEquals(7349687, items[0].sid)
         assertEquals("1.9 GB", items[0].sizeName)

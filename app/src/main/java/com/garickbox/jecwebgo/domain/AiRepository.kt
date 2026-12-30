@@ -111,8 +111,12 @@ object AiRepository {
                 "tmdb_discover", "ask", "describe" -> action
                 else -> AiAction("chips", chips = randomGenres(6))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            AiAction(action = "chips", chips = randomGenres(6))
+            val msg = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            android.util.Log.e("JecWeb", "AiRepository.chat err: $msg", e)
+            AiAction(action = "error", text = "Ошибка ИИ-сервиса: $msg")
         }
     }
 

@@ -79,6 +79,13 @@ class AiViewModel : ViewModel() {
                         pendingSearch = action.search_query to action.search_type
                     ) }
                 }
+                "error" -> {
+                    val errText = action.text.ifBlank { "Не удалось получить ответ от ИИ-сервиса." }
+                    _state.update { it.copy(
+                        loading = false,
+                        messages = it.messages + UiMessage("assistant", errText)
+                    ) }
+                }
                 else -> _state.update { it.copy(loading = false) }
             }
         }

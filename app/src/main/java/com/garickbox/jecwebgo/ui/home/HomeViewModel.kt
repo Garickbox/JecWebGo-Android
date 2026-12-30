@@ -24,8 +24,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
     @Volatile private var cachedGroups: List<GroupedTorrent>? = null
-    @Volatile private var cachedFromHash: Int = 0
+    @Volatile private var cachedFromHash: Long = 0L
     @Volatile private var loadingInProgress: Boolean = false
+
+    private fun dataKey(items: List<TorrentItem>): Long {
+        var h = 1125899906842597L
+        h = h * 31L + items.size
+        for (it in items) {
+            h = h * 31L + it.magnet.hashCode()
+            h = h * 31L + it.seeds
+            h = h * 31L + it.leeches
+            h = h * 31L + it.poster.hashCode()
+            h = h * 31L + it.backdrop.hashCode()
+            h = h * 31L + it.rating.toBits()
+            h = h * 31L + it.next_episode_date.hashCode()
+        }
+        return h
+    }
 
     fun load() {
         if (loadingInProgress) {
@@ -38,7 +53,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val t0 = System.currentTimeMillis()
                 _state.update { it.copy(loading = it.items.isEmpty()) }
                 val raw = DataRepository.load(getApplication())
-                val key = raw.size * 31 + (raw.firstOrNull()?.magnet?.hashCode() ?: 0)
+                val key = dataKey(raw)
                 android.util.Log.d("JecWeb", "HomeVM: raw=${raw.size} cache=${cachedGroups?.size} cachedKey=$cachedFromHash")
                 val grouped = cachedGroups?.takeIf { cachedFromHash == key } ?: run {
                     android.util.Log.d("JecWeb", "HomeVM: computing group() on Default for ${raw.size} items")
@@ -58,7 +73,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         kotlinx.coroutines.delay(2_000L)
                         val fresh = DataRepository.refresh(getApplication())
                         if (fresh.isNotEmpty()) {
-                            val freshKey = fresh.size * 31 + (fresh.firstOrNull()?.magnet?.hashCode() ?: 0)
+                            val freshKey = dataKey(fresh)
                             if (freshKey != cachedFromHash) {
                                 val g = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { group(fresh) }
                                 cachedGroups = g
@@ -90,7 +105,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 val raw = DataRepository.refresh(getApplication())
                 val grouped = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { group(raw) }
                 cachedGroups = grouped
-                cachedFromHash = raw.size * 31 + (raw.firstOrNull()?.magnet?.hashCode() ?: 0)
+                cachedFromHash = dataKey(raw)
             _state.value = _state.value.copy(
                 items = grouped, refreshing = false,
                 error = if (grouped.isEmpty()) "Не удалось загрузить базу" else null

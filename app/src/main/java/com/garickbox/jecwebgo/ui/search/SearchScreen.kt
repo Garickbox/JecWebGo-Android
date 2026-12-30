@@ -408,10 +408,10 @@ fun SearchScreen(
             Spacer(Modifier.height(10.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    s.loading -> Box(Modifier.fillMaxWidth().padding(36.dp), Alignment.Center) {
+                    s.loading && s.items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(36.dp), Alignment.Center) {
                         CircularProgressIndicator(color = if (isTv) TvCinema.Accent else MaterialTheme.colorScheme.primary)
                     }
-                    s.error != null -> Text(
+                    s.error != null && s.items.isEmpty() -> Text(
                         "Ошибка: ${s.error}",
                         modifier = Modifier.padding(12.dp),
                         color = MaterialTheme.colorScheme.error

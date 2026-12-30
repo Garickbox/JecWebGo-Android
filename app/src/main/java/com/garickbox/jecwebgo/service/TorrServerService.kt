@@ -49,8 +49,9 @@ class TorrServerService : Service() {
         android.util.Log.i(TAG, "settings check: configAge=${configAge}ms forceReapply=$forceReapply alreadyApplied=$alreadyApplied")
         if (!alreadyApplied) {
             scope.launch {
-                applySettings()
-                prefs.edit().putBoolean("settings_v2_done", true).apply()
+                if (applySettings()) {
+                    prefs.edit().putBoolean("settings_v2_done", true).apply()
+                }
             }
         } else {
             android.util.Log.i(TAG, "settings already applied, skip (torrents preserved)")
@@ -60,7 +61,7 @@ class TorrServerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     /** Retry POST /settings до 15 сек — пока TorrServer не поднимется */
-    private suspend fun applySettings() {
+    private suspend fun applySettings(): Boolean {
         val cacheFolder = java.io.File(filesDir, "torrents_cache").apply { mkdirs() }
         val realPath = cacheFolder.absolutePath
         val freeBytes = cacheFolder.usableSpace
@@ -89,19 +90,20 @@ class TorrServerService : Service() {
             })
         }.toString()
 
-        val url = "${TorrServerLauncher.baseUrl()}/settings"
         for (attempt in 1..10) {
+            val url = "${TorrServerLauncher.baseUrl()}/settings"
             try {
                 val resp = HttpClient.postJson(url, body)
-                android.util.Log.i(TAG, "settings applied (attempt $attempt): ${resp.take(80)}")
+                android.util.Log.i(TAG, "settings applied (attempt $attempt, $url): ${resp.take(80)}")
                 android.util.Log.i(TAG, "settings: CacheSize=${cacheSizeBytes / (1024 * 1024)}MB conn=$connLimit preload=$preloadPct Path=$realPath")
-                return
+                return true
             } catch (e: Exception) {
-                android.util.Log.w(TAG, "settings attempt $attempt fail: ${e.message}")
+                android.util.Log.w(TAG, "settings attempt $attempt fail ($url): ${e.message}")
                 delay(1500)
             }
         }
         android.util.Log.e(TAG, "settings FAILED after 10 attempts")
+        return false
     }
 
     override fun onDestroy() {
