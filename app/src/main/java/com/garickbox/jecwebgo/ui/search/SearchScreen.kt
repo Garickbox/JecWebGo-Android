@@ -650,7 +650,7 @@ fun SearchCard(
                             Text(item.relased, fontSize = 12.sp, color = TvCinema.Muted)
                         }
                         Text(item.sizeName, fontSize = 12.sp, color = TvCinema.Muted)
-                        Text("▲ ${item.sid}", fontSize = 12.sp, color = TvCinema.Mint, fontWeight = FontWeight.Bold)
+                        Text("▲ ${item.pir}", fontSize = 12.sp, color = TvCinema.Mint, fontWeight = FontWeight.Bold)
                         if (isWatched) {
                             Box(
                                 Modifier
@@ -710,8 +710,7 @@ fun SearchCard(
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("📦 ${item.sizeName}", fontSize = 12.sp)
-                    Text("🔼 ${item.sid}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                    Text("🔽 ${item.pir}", fontSize = 12.sp)
+                    Text("▲ ${item.pir}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(

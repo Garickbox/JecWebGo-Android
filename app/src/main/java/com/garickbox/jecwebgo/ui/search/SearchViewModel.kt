@@ -54,8 +54,8 @@ class SearchViewModel(app: android.app.Application) : androidx.lifecycle.Android
                                 title = item.title,
                                 relased = item.year,
                                 sizeName = item.size,
-                                sid = item.seeds,
-                                pir = item.leeches,
+                                sid = 0,
+                                pir = item.seeds,
                                 magnet = item.magnet
                             )
                         }

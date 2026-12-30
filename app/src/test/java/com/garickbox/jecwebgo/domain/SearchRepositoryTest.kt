@@ -28,6 +28,18 @@ class SearchRepositoryTest {
     }
 
     @Test
+    fun `parseJacred sorts by seeders pir descending rather than topic id sid`() {
+        val body = """[
+            {"title":"Old high seeds","sid":10,"magnet":"magnet:?xt=urn:btih:1111111111111111111111111111111111111111","pir":120,"sizeName":"1 GB"},
+            {"title":"New low seeds","sid":999999,"magnet":"magnet:?xt=urn:btih:2222222222222222222222222222222222222222","pir":3,"sizeName":"2 GB"}
+        ]"""
+        val items = SearchRepository.parseJacred(body)
+        assertEquals(2, items.size)
+        assertEquals("Old high seeds", items[0].title)
+        assertEquals("New low seeds", items[1].title)
+    }
+
+    @Test
     fun `parseJacred throws on non-json body`() {
         var threw = false
         try { SearchRepository.parseJacred("404 page not found") } catch (e: Exception) { threw = true }

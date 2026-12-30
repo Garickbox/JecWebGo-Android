@@ -59,7 +59,6 @@ object AppUpdater {
         if (!force && now - prefs.getLong(KEY_LAST_CHECK, 0L) < CHECK_INTERVAL_MS) {
             return@withContext null
         }
-        prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
         try {
             val req = Request.Builder()
                 .url(API_LATEST)
@@ -71,6 +70,7 @@ object AppUpdater {
                 r.body?.string().orEmpty()
             }
             if (json.isBlank()) return@withContext null
+            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
             val root = JSONObject(json)
             val tag = root.optString("tag_name")
             val build = Regex("build-(\\d+)").find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()

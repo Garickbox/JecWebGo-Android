@@ -59,6 +59,21 @@ object SearchRepository {
         parseApibay(body)
     }
 
+    /**
+     * Общая проверка доступности JacRed через актуальный v2-эндпоинт.
+     * Достижимость != авторизация: ответ 401 от живого инстанса без ключа — не «мёртв».
+     */
+    fun probeJacred(baseUrl: String = "https://jac.red", apiKey: String = ""): Boolean = runCatching {
+        val base = baseUrl.trim().trimEnd('/').ifBlank { "https://jac.red" }
+        val keyParam = if (apiKey.isNotBlank()) "&apikey=" + java.net.URLEncoder.encode(apiKey.trim(), "UTF-8") else ""
+        val url = "$base/api/v2.0/indexers/all/results?query=jecwebprobe99$keyParam"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .build()
+        HttpClient.probeClient.newCall(req).execute().use { it.code < 500 }
+    }.getOrDefault(false)
+
     private fun getChecked(url: String, onError: (Int) -> IOException): String {
         val req = Request.Builder()
             .url(url)
@@ -137,7 +152,7 @@ object SearchRepository {
                 pir = o["pir"]?.jsonPrimitive?.intTol() ?: o["seeders"]?.jsonPrimitive?.intTol() ?: 0,
                 magnet = magnet
             )
-        }.sortedByDescending { it.sid }
+        }.sortedByDescending { it.pir }
     }
 
     /** Чистый парсер apibay.org: все поля строки, magnet собирается из info_hash. */
