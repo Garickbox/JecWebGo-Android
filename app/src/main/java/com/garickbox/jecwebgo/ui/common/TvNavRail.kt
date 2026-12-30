@@ -75,7 +75,7 @@ fun TvTopBar(
     onRefresh: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
     settingsSelected: Boolean = false,
-    onMoveDown: () -> Unit = {},
+    onMoveDown: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
     val ctx = LocalContext.current
@@ -112,7 +112,6 @@ fun TvTopBar(
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
                     onMoveDown()
-                    true
                 } else false
             }
             .padding(horizontal = 24.dp, vertical = 10.dp)
@@ -175,10 +174,7 @@ fun TvTopBar(
                             )
                             .clip(RoundedCornerShape(20.dp))
                             .background(pillBg)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onSelect(item) }
+                            .tvClickable { onSelect(item) }
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -224,10 +220,7 @@ fun TvTopBar(
                             Modifier
                                 .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 16.dp, borderWidth = 2.5.dp)
                                 .background(Color(0xCC2C1519))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
+                                .tvClickable {
                                     ctx.toast("Перезапуск TorrServer…")
                                     scope.launch {
                                         val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -261,11 +254,7 @@ fun TvTopBar(
                     .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
                     .clip(CircleShape)
                     .background(Color(0xCC141824))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onRefresh
-                    ),
+                    .tvClickable(onClick = onRefresh),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -283,11 +272,7 @@ fun TvTopBar(
                         .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
                         .clip(CircleShape)
                         .background(if (settingsSelected) Color.White else Color(0xCC141824))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenSettings
-                        ),
+                        .tvClickable(onClick = onOpenSettings),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(

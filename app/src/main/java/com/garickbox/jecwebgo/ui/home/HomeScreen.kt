@@ -70,6 +70,7 @@ import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.UpdatePromptDialog
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.TvCinema
+import com.garickbox.jecwebgo.ui.common.tvClickable
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.ui.player.PendingPlayer
@@ -90,6 +91,8 @@ fun HomeScreen(
     isTv: Boolean = false,
     isLowRam: Boolean = false,
     contentFocusRequester: FocusRequester? = null,
+    autoFocusOnMount: Boolean = true,
+    onInitialAutoFocused: () -> Unit = {},
     vm: HomeViewModel = viewModel(),
     onDetailOpenChange: (Boolean) -> Unit = {}
 ) {
@@ -99,11 +102,12 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val localContentFocus = remember { FocusRequester() }
     val topDownFocusTarget = contentFocusRequester ?: localContentFocus
-    val shelfFirstFocus = remember { FocusRequester() }
-    val catalogFirstCardFocus = remember { FocusRequester() }
     val shelvesListState = rememberLazyListState()
     val catalogGridState = rememberLazyGridState()
-    var didAutoFocusTv by remember { mutableStateOf(false) }
+    var didAutoFocusTv by remember { mutableStateOf(!autoFocusOnMount) }
+    var lastOpenedKey by remember { mutableStateOf<String?>(null) }
+    val restoreCardFocus = remember { FocusRequester() }
+    var wasDetailOpen by remember { mutableStateOf(false) }
 
     var viewCatalogGrid by remember { mutableStateOf(false) }
     var activeFilter by remember { mutableStateOf(TvHomeFilter.ALL) }
@@ -118,7 +122,17 @@ fun HomeScreen(
     var bookmarks by remember { mutableStateOf<List<Bookmark>>(emptyList()) }
     var userDataNonce by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<GroupedTorrent?>(null) }
-    LaunchedEffect(selected) { onDetailOpenChange(selected != null) }
+    LaunchedEffect(selected) {
+        val open = selected != null
+        onDetailOpenChange(open)
+        if (isTv && wasDetailOpen && !open && lastOpenedKey != null) {
+            for (attempt in 0 until 5) {
+                delay(if (attempt == 0) 60L else 50L)
+                if (runCatching { restoreCardFocus.requestFocus(); true }.getOrDefault(false)) break
+            }
+        }
+        wasDetailOpen = open
+    }
     DisposableEffect(Unit) { onDispose { onDetailOpenChange(false) } }
 
     BackHandler(enabled = isTv && viewCatalogGrid && selected == null) {
@@ -367,8 +381,11 @@ fun HomeScreen(
             }
             if (!didAutoFocusTv) {
                 didAutoFocusTv = true
-                delay(90)
-                runCatching { topDownFocusTarget.requestFocus() }
+                onInitialAutoFocused()
+                for (attempt in 0 until 4) {
+                    delay(if (attempt == 0) 70L else 60L)
+                    if (runCatching { topDownFocusTarget.requestFocus(); true }.getOrDefault(false)) break
+                }
             }
         }
     }
@@ -441,14 +458,10 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .height(36.dp)
                                     .focusRequester(topDownFocusTarget)
-                                    .then(if (hasGridItems) Modifier.focusProperties { down = catalogFirstCardFocus } else Modifier)
                                     .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 18.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(TvCinema.SurfaceRaised)
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { viewCatalogGrid = false }
+                                    .tvClickable { viewCatalogGrid = false }
                                     .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -466,7 +479,6 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .height(36.dp)
                                             .onFocusChanged { chipFocused = it.hasFocus }
-                                            .then(if (hasGridItems) Modifier.focusProperties { down = catalogFirstCardFocus } else Modifier)
                                             .tvFocusable(
                                                 focusedBorderColor = if (isSel) TvCinema.Accent else Color.White,
                                                 cornerRadius = 18.dp,
@@ -481,10 +493,7 @@ fun HomeScreen(
                                                     else -> TvCinema.Surface
                                                 }
                                             )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) { activeFilter = flt }
+                                            .tvClickable { activeFilter = flt }
                                             .padding(horizontal = 14.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -539,6 +548,7 @@ fun HomeScreen(
                                     val progress = if (logMatch != null && logMatch.duration > 0L && logMatch.position > 20_000L) {
                                         (logMatch.position.toFloat() / logMatch.duration.toFloat()).coerceIn(0.04f, 1f)
                                     } else 0f
+                                    val cardKey = "grid_${activeFilter.name}_${g.cleanTitle}|${g.year}|$idx"
                                     TvCinemaPosterCard(
                                         g = g,
                                         isLowRam = isLowRam,
@@ -546,8 +556,11 @@ fun HomeScreen(
                                         isBookmarked = isGroupBookmarked(g),
                                         resumeBadge = logMatch?.takeIf { it.position > 20_000L }?.let { formatResumeMmSs(it.position) },
                                         fillWidth = true,
-                                        modifier = if (idx == 0) Modifier.focusRequester(catalogFirstCardFocus) else Modifier,
-                                        onClick = { selected = g }
+                                        modifier = if (lastOpenedKey == cardKey) Modifier.focusRequester(restoreCardFocus) else Modifier,
+                                        onClick = {
+                                            lastOpenedKey = cardKey
+                                            selected = g
+                                        }
                                     )
                                 }
                             }
@@ -572,7 +585,7 @@ fun HomeScreen(
                                 isLowRam = isLowRam,
                                 totalCatalogCount = s.items.size,
                                 primaryFocusRequester = topDownFocusTarget,
-                                downFocusRequester = if (cinemaShelves.isNotEmpty()) shelfFirstFocus else null,
+                                downFocusRequester = null,
                                 onPlayNow = { smartPlayGroup(hero) },
                                 onOpenDetails = { selected = hero },
                                 onToggleBookmark = { toggleBookmarkGroup(hero) },
@@ -617,18 +630,21 @@ fun HomeScreen(
                                             val progress = if (logMatch != null && logMatch.duration > 0L && logMatch.position > 20_000L) {
                                                 (logMatch.position.toFloat() / logMatch.duration.toFloat()).coerceIn(0.04f, 1f)
                                             } else 0f
-                                            val isAnchor = shelfIdx == 0 && cardIdx == 0
+                                            val cardKey = "${shelf.id}_${g.cleanTitle}|${g.year}|$cardIdx"
                                             TvCinemaPosterCard(
                                                 g = g,
                                                 isLowRam = isLowRam,
                                                 progressFraction = progress,
                                                 isBookmarked = isGroupBookmarked(g),
                                                 resumeBadge = logMatch?.takeIf { it.position > 20_000L }?.let { formatResumeMmSs(it.position) },
-                                                modifier = if (isAnchor) Modifier.focusRequester(shelfFirstFocus) else Modifier,
+                                                modifier = if (lastOpenedKey == cardKey) Modifier.focusRequester(restoreCardFocus) else Modifier,
                                                 onFocusChangedState = { focused ->
                                                     if (focused) pendingFocusGroup = g
                                                 },
-                                                onClick = { selected = g }
+                                                onClick = {
+                                                    lastOpenedKey = cardKey
+                                                    selected = g
+                                                }
                                             )
                                         }
                                     }
@@ -648,10 +664,7 @@ fun HomeScreen(
                                         .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(TvCinema.SurfaceRaised)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) { viewCatalogGrid = true }
+                                        .tvClickable { viewCatalogGrid = true }
                                         .padding(horizontal = 18.dp),
                                     contentAlignment = Alignment.Center
                                 ) {

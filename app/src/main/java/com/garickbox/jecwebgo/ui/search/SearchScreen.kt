@@ -53,11 +53,11 @@ import com.garickbox.jecwebgo.data.store.BookmarkStore
 import com.garickbox.jecwebgo.data.store.HistoryEntry
 import com.garickbox.jecwebgo.data.store.HistoryStore
 import com.garickbox.jecwebgo.domain.model.SearchItem
-import com.garickbox.jecwebgo.ui.ai.AiSheet
 import com.garickbox.jecwebgo.ui.common.DownloadFromMagnetFlow
 import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.TvCinema
+import com.garickbox.jecwebgo.ui.common.tvClickable
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.util.toast
@@ -105,7 +105,6 @@ fun SearchScreen(
     }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    var showAi by remember { mutableStateOf(false) }
     var showTvInputDialog by remember { mutableStateOf(false) }
     var historyList by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     var historyNonce by remember { mutableIntStateOf(0) }
@@ -115,8 +114,10 @@ fun SearchScreen(
 
     LaunchedEffect(isTv, resetKey) {
         if (isTv) {
-            delay(80)
-            runCatching { searchAnchorFocus.requestFocus() }
+            for (attempt in 0 until 4) {
+                delay(if (attempt == 0) 60L else 50L)
+                if (runCatching { searchAnchorFocus.requestFocus(); true }.getOrDefault(false)) break
+            }
         }
     }
 
@@ -228,10 +229,7 @@ fun SearchScreen(
                             .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 16.dp, borderWidth = 3.dp, liteMode = isLowRam)
                             .clip(RoundedCornerShape(16.dp))
                             .background(TvCinema.SurfaceRaised)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { showTvInputDialog = true }
+                            .tvClickable { showTvInputDialog = true }
                             .padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -273,10 +271,7 @@ fun SearchScreen(
                                 .tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color(0x33E53935))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { vm.reset() }
+                                .tvClickable { vm.reset() }
                                 .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -315,10 +310,7 @@ fun SearchScreen(
                             .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                             .clip(RoundedCornerShape(16.dp))
                             .background(TvCinema.SurfaceRaised)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
+                            .tvClickable {
                                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
@@ -331,24 +323,6 @@ fun SearchScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text("🎤 Голос", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                if (isTv) {
-                    Box(
-                        modifier = Modifier
-                            .height(52.dp)
-                            .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 16.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(TvCinema.AccentSoft)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { showAi = true }
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✨ Подбор", color = Color(0xFFD8CCFF), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -367,10 +341,7 @@ fun SearchScreen(
                                 .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 17.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                 .clip(RoundedCornerShape(17.dp))
                                 .background(TvCinema.SurfaceRaised)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
+                                .tvClickable {
                                     vm.onQuery(h.query)
                                     vm.search()
                                 }
@@ -475,16 +446,6 @@ fun SearchScreen(
             }
         }
 
-        if (!isTv) {
-            FloatingActionButton(
-                onClick = { showAi = true },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-                    .tvFocusable(cornerRadius = 16.dp)
-            ) { Text("🤖", fontSize = 20.sp) }
-        }
-
         if (showTvInputDialog) {
             var draft by remember(showTvInputDialog) { mutableStateOf(s.query) }
             LaunchedEffect(Unit) {
@@ -562,11 +523,6 @@ fun SearchScreen(
                 }
             )
         }
-
-        if (showAi) AiSheet(
-            onDismiss = { showAi = false },
-            onSearch = { q, _ -> vm.onQuery(q); vm.search(); showAi = false }
-        )
 
         sheetReq?.let { req ->
             GenreMoviesSheet(
@@ -676,10 +632,7 @@ fun SearchCard(
                             .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onPlayPhone(item) }
+                            .tvClickable { onPlayPhone(item) }
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) { Text("▶ Смотреть", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
@@ -690,10 +643,7 @@ fun SearchCard(
                             .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 20.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                             .clip(CircleShape)
                             .background(Color(0x20FFFFFF))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onBookmark(item) },
+                            .tvClickable { onBookmark(item) },
                         contentAlignment = Alignment.Center
                     ) { Text("🔖", fontSize = 14.sp) }
                 }

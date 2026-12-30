@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.admin.TouchBlockerService
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.ui.common.TvCinema
+import com.garickbox.jecwebgo.ui.common.tvClickable
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlinx.coroutines.delay
 import org.videolan.libvlc.MediaPlayer
@@ -129,7 +130,10 @@ internal fun BoxScope.PlayerControlsOverlay(
 
     LaunchedEffect(isTv) {
         if (isTv) {
-            runCatching { playFocusRequester.requestFocus() }
+            for (attempt in 0 until 4) {
+                delay(if (attempt == 0) 50L else 50L)
+                if (runCatching { playFocusRequester.requestFocus(); true }.getOrDefault(false)) break
+            }
             while (true) {
                 clockNowMs = System.currentTimeMillis()
                 delay(15_000L)
@@ -159,11 +163,7 @@ internal fun BoxScope.PlayerControlsOverlay(
                     .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 19.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
                     .clip(CircleShape)
                     .background(Color(0xB8121520))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onBack
-                    ),
+                    .tvClickable(onClick = onBack),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Назад", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -538,10 +538,7 @@ internal fun BoxScope.PlayerControlsOverlay(
                                 .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 21.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.06f)
                                 .clip(RoundedCornerShape(21.dp))
                                 .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
+                                .tvClickable {
                                     onScrubActivity()
                                     if (isPlaying) mediaPlayer.pause() else mediaPlayer.play()
                                 }

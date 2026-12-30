@@ -70,6 +70,7 @@ import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.UpdatePromptDialog
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.TvCinema
+import com.garickbox.jecwebgo.ui.common.tvClickable
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.ui.player.PendingPlayer
@@ -323,11 +324,7 @@ internal fun TvCinemaHeroBanner(
                         .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 3.dp, liteMode = isLowRam, scaleOnFocus = 1.04f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onPlayNow
-                        )
+                        .tvClickable(onClick = onPlayNow)
                         .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -341,11 +338,7 @@ internal fun TvCinemaHeroBanner(
                         .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(TvCinema.SurfaceRaised)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenDetails
-                        )
+                        .tvClickable(onClick = onOpenDetails)
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -364,11 +357,7 @@ internal fun TvCinemaHeroBanner(
                         .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 20.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.05f)
                         .clip(CircleShape)
                         .background(if (isBookmarked) TvCinema.Accent else TvCinema.SurfaceRaised)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onToggleBookmark
-                        ),
+                        .tvClickable(onClick = onToggleBookmark),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(if (isBookmarked) "✓" else "🔖", color = Color.White, fontSize = 14.sp)
@@ -381,11 +370,7 @@ internal fun TvCinemaHeroBanner(
                         .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 12.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.03f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(TvCinema.SurfaceRaised)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenCatalogGrid
-                        )
+                        .tvClickable(onClick = onOpenCatalogGrid)
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -458,11 +443,7 @@ internal fun TvCinemaPosterCard(
                     onFocusChangedState(f)
                 }
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
+            .tvClickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier

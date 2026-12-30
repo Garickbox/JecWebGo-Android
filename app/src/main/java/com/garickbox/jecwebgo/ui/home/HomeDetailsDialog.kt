@@ -70,6 +70,7 @@ import com.garickbox.jecwebgo.ui.common.PlayActions
 import com.garickbox.jecwebgo.ui.common.UpdatePromptDialog
 import com.garickbox.jecwebgo.ui.common.TvCastHelper
 import com.garickbox.jecwebgo.ui.common.TvCinema
+import com.garickbox.jecwebgo.ui.common.tvClickable
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.handoff.TvCastDialog
 import com.garickbox.jecwebgo.ui.player.PendingPlayer
@@ -128,8 +129,11 @@ internal fun DetailsDialog(
     }
 
     LaunchedEffect(Unit) {
-        delay(80)
-        runCatching { playBtnFocus.requestFocus() }
+        if (!isTv) return@LaunchedEffect
+        for (attempt in 0 until 5) {
+            delay(if (attempt == 0) 60L else 60L)
+            if (runCatching { playBtnFocus.requestFocus(); true }.getOrDefault(false)) break
+        }
     }
 
     if (pickerFor != null) {
@@ -141,6 +145,15 @@ internal fun DetailsDialog(
                 (if (v.isNotEmpty()) v else filesFor).sortedBy { it.path }
             }
             val watchedSet = remember(savedLog) { savedLog?.watchedIndices?.toSet() ?: emptySet() }
+            val firstFileFocus = remember { FocusRequester() }
+            LaunchedEffect(loadingFiles, videoFiles.size) {
+                if (!loadingFiles && videoFiles.isNotEmpty()) {
+                    for (attempt in 0 until 4) {
+                        delay(if (attempt == 0) 60L else 50L)
+                        if (runCatching { firstFileFocus.requestFocus(); true }.getOrDefault(false)) break
+                    }
+                }
+            }
             Dialog(onDismissRequest = { pickerFor = null }) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -172,22 +185,20 @@ internal fun DetailsDialog(
                                 Modifier.fillMaxWidth().heightIn(max = 360.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                lazyItemsIndexed(videoFiles, key = { i, f -> "tvf_${f.id}_$i" }) { _, f ->
+                                lazyItemsIndexed(videoFiles, key = { i, f -> "tvf_${f.id}_$i" }) { fileIdx, f ->
                                     val isWatched = f.id in watchedSet
                                     val isCur = savedLog?.fileIndex == f.id
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .then(if (fileIdx == 0) Modifier.focusRequester(firstFileFocus) else Modifier)
                                             .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(if (isCur) TvCinema.AccentSoft else TvCinema.SurfaceRaised)
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) {
+                                            .tvClickable {
+                                                PlayActions.playPhone(ctx, scope, it.magnet, it.title, it.poster, it.description, preferredFileIndex = f.id)
                                                 pickerFor = null
                                                 onClose()
-                                                PlayActions.playPhone(ctx, scope, it.magnet, it.title, it.poster, it.description, preferredFileIndex = f.id)
                                             }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -494,12 +505,9 @@ internal fun DetailsDialog(
                                         .tvFocusable(focusedBorderColor = Color.White, cornerRadius = 14.dp, borderWidth = 2.5.dp, liteMode = isLowRam, scaleOnFocus = 1.04f)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) {
-                                            onClose()
+                                        .tvClickable {
                                             onPlaySmart()
+                                            onClose()
                                         }
                                         .padding(horizontal = 22.dp),
                                     contentAlignment = Alignment.Center
@@ -514,10 +522,7 @@ internal fun DetailsDialog(
                                             .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 2.dp, liteMode = isLowRam)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(if (localBookmarked) TvCinema.Accent else Color(0x22FFFFFF))
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) {
+                                            .tvClickable {
                                                 scope.launch {
                                                     if (localBookmarked) {
                                                         for (it in g.items) {
@@ -589,11 +594,7 @@ internal fun DetailsDialog(
                                             .tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 14.dp, borderWidth = 2.dp, liteMode = isLowRam)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Color(0x33E53935))
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = onRemoveFromContinue
-                                            )
+                                            .tvClickable(onClick = onRemoveFromContinue)
                                             .padding(horizontal = 14.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -623,10 +624,7 @@ internal fun DetailsDialog(
                                 .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 14.dp, borderWidth = 3.5.dp, liteMode = isLowRam)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (isItemPlayed(item)) TvCinema.SurfaceRaised else TvCinema.Surface)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { onPlay(item); onClose() }
+                                .tvClickable { onPlay(item); onClose() }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)

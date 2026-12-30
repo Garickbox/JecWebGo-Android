@@ -374,15 +374,16 @@ class MainActivity : ComponentActivity() {
                 val effectiveBottomBarHeight = if (isTvUi) 0.dp else 56.dp
 
                 val tvContentFocusRequester = remember { FocusRequester() }
+                var tvHomeInitialFocused by remember { mutableStateOf(false) }
                 val focusManager = LocalFocusManager.current
-                val jumpToTvContent: () -> Unit = {
-                    val ok = runCatching {
-                        tvContentFocusRequester.requestFocus()
-                        true
-                    }.getOrDefault(false)
-                    if (!ok) {
-                        focusManager.moveFocus(FocusDirection.Down)
-                    }
+                val jumpToTvContent: () -> Boolean = {
+                    val requested = if (tvPageIdx != 2) {
+                        runCatching {
+                            tvContentFocusRequester.requestFocus()
+                            true
+                        }.getOrDefault(false)
+                    } else false
+                    if (requested) true else focusManager.moveFocus(FocusDirection.Down)
                 }
 
                 Box(
@@ -411,6 +412,8 @@ class MainActivity : ComponentActivity() {
                                         isTv = true,
                                         isLowRam = tvLite,
                                         contentFocusRequester = tvContentFocusRequester,
+                                        autoFocusOnMount = !tvHomeInitialFocused,
+                                        onInitialAutoFocused = { tvHomeInitialFocused = true },
                                         vm = homeVm,
                                         onDetailOpenChange = { homeDetailOpen = it }
                                     )
@@ -437,6 +440,8 @@ class MainActivity : ComponentActivity() {
                                         isTv = true,
                                         isLowRam = tvLite,
                                         contentFocusRequester = tvContentFocusRequester,
+                                        autoFocusOnMount = !tvHomeInitialFocused,
+                                        onInitialAutoFocused = { tvHomeInitialFocused = true },
                                         vm = homeVm,
                                         onDetailOpenChange = { homeDetailOpen = it }
                                     )

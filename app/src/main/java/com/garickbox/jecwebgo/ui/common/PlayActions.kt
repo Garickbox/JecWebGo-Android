@@ -44,9 +44,11 @@ object PlayActions {
             ctx.toast("Magnet пуст")
             return
         }
+        // Сразу открываем экран загрузки синхронно на текущем потоке, чтобы
+        // после первого OK на ТВ мгновенно появился отклик и не было повторных нажатий.
+        com.garickbox.jecwebgo.ui.player.PendingPlayer.openLoading(title, poster, description)
+        com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Добавляем торрент...")
         bgScope.launch {
-            com.garickbox.jecwebgo.ui.player.PendingPlayer.openLoading(title, poster, description)
-            com.garickbox.jecwebgo.ui.player.PendingPlayer.updateStatus("Добавляем торрент...")
             if (poster.isBlank() || description.isBlank()) {
                 bgScope.launch {
                     try {

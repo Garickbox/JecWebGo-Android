@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.domain.model.Settings
 import com.garickbox.jecwebgo.ui.common.TvSupport
+import com.garickbox.jecwebgo.ui.common.tvClickable
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.ui.common.win95.Win95Button
 import com.garickbox.jecwebgo.ui.common.win95.Win95Checkbox
@@ -370,11 +371,7 @@ private fun TvToggleRow(
             .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp)
             .clip(TvRowShape)
             .background(TvCardBg)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onToggle
-            )
+            .tvClickable(onClick = onToggle)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -419,12 +416,7 @@ private fun TvActionRow(
             .tvFocusable(focusedBorderColor = TvAccent, cornerRadius = 10.dp, borderWidth = 3.dp, enabled = enabled)
             .clip(TvRowShape)
             .background(TvCardBg)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = enabled,
-                onClick = onClick
-            )
+            .tvClickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

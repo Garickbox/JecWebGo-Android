@@ -7,13 +7,20 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -22,6 +29,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.garickbox.jecwebgo.data.network.HttpClient
@@ -145,6 +155,9 @@ fun Modifier.tvFocusable(
     enabled: Boolean = true
 ): Modifier {
     val focused = remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        if (!enabled) focused.value = false
+    }
     val scaleModifier = if (!liteMode && scaleOnFocus > 1.001f) {
         val sc by animateFloatAsState(
             targetValue = if (enabled && focused.value) scaleOnFocus else 1f,
@@ -206,6 +219,64 @@ fun Modifier.tvFocusable(
                 }
             }
         }
+}
+
+/**
+ * Надёжный клик для пульта Android TV и тача:
+ * срабатывает сразу на KeyDown (repeatCount == 0) для OK / Enter / NumpadEnter / ButtonA,
+ * не теряется при рекомпозиции между KeyDown и KeyUp (лечит запуск «с 2–3 раза»),
+ * и защищён коротким антидребезгом 250мс от двойного срабатывания.
+ */
+fun Modifier.tvClickable(
+    enabled: Boolean = true,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    var lastFireMs by remember { mutableLongStateOf(0L) }
+    var consumedDownKey by remember { mutableStateOf<Int?>(null) }
+
+    fun fire() {
+        if (!enabled) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastFireMs < 250L) return
+        lastFireMs = now
+        onClick()
+    }
+
+    this
+        .onPreviewKeyEvent { ev ->
+            if (!enabled) return@onPreviewKeyEvent false
+            val code = ev.nativeKeyEvent.keyCode
+            val isOkKey = code == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+                code == AndroidKeyEvent.KEYCODE_ENTER ||
+                code == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER ||
+                code == AndroidKeyEvent.KEYCODE_BUTTON_A
+            if (!isOkKey) return@onPreviewKeyEvent false
+            when (ev.type) {
+                KeyEventType.KeyDown -> {
+                    if (ev.nativeKeyEvent.repeatCount == 0) {
+                        consumedDownKey = code
+                        fire()
+                    }
+                    true
+                }
+                KeyEventType.KeyUp -> {
+                    if (consumedDownKey == code) {
+                        consumedDownKey = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+        .clickable(
+            enabled = enabled,
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = { fire() }
+        )
 }
 
 enum class TvTargetKind {
