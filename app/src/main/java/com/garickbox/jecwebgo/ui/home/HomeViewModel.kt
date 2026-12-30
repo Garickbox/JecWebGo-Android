@@ -27,20 +27,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var cachedFromHash: Long = 0L
     @Volatile private var loadingInProgress: Boolean = false
 
-    private fun dataKey(items: List<TorrentItem>): Long {
-        var h = 1125899906842597L
-        h = h * 31L + items.size
-        for (it in items) {
-            h = h * 31L + it.magnet.hashCode()
-            h = h * 31L + it.seeds
-            h = h * 31L + it.leeches
-            h = h * 31L + it.poster.hashCode()
-            h = h * 31L + it.backdrop.hashCode()
-            h = h * 31L + it.rating.toBits()
-            h = h * 31L + it.next_episode_date.hashCode()
+    companion object {
+        internal fun computeDataKey(items: List<TorrentItem>): Long {
+            var h = 1125899906842597L
+            h = h * 31L + items.size
+            for (it in items) {
+                h = h * 31L + it.magnet.hashCode()
+                h = h * 31L + it.seeds
+                h = h * 31L + it.leeches
+                h = h * 31L + it.poster.hashCode()
+                h = h * 31L + it.backdrop.hashCode()
+                h = h * 31L + it.rating.toBits()
+                h = h * 31L + it.next_episode_date.hashCode()
+            }
+            return h
         }
-        return h
     }
+
+    private fun dataKey(items: List<TorrentItem>): Long = computeDataKey(items)
 
     fun load() {
         if (loadingInProgress) {

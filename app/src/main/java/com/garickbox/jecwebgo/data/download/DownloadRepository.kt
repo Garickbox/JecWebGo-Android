@@ -23,6 +23,11 @@ object DownloadRepository {
     private val _history = MutableStateFlow<List<DownloadedItem>>(emptyList())
     val history: StateFlow<List<DownloadedItem>> = _history.asStateFlow()
 
+    private val repoScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+    private val historySaveLock = Any()
+
     @Volatile var paused: Boolean = false
     @Volatile var cancelled: Boolean = false
 
@@ -38,7 +43,7 @@ object DownloadRepository {
             appCtx = appContext
             _history.value = DownloadHistoryStore.load(appContext)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                repoScope.launch {
                     try {
                         rescanHistoryInternal(appContext)
                     } catch (e: Exception) {
@@ -241,27 +246,25 @@ object DownloadRepository {
             magnet = item.request.magnet,
             relativePath = item.request.relPath.substringBeforeLast("/", "")
         )
-        var snapshot: List<DownloadedItem> = emptyList()
         _history.update { cur ->
-            val updated = listOf(newItem) + cur
-            snapshot = updated
-            updated
+            listOf(newItem) + cur
         }
         persist()
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            DownloadHistoryStore.save(ctx, snapshot)
+        repoScope.launch {
+            synchronized(historySaveLock) {
+                DownloadHistoryStore.save(ctx, _history.value)
+            }
         }
     }
 
     fun removeHistory(ctx: Context, id: String) {
-        var snapshot: List<DownloadedItem> = emptyList()
         _history.update { h ->
-            val updated = h.filter { it.id != id }
-            snapshot = updated
-            updated
+            h.filter { it.id != id }
         }
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            DownloadHistoryStore.save(ctx, snapshot)
+        repoScope.launch {
+            synchronized(historySaveLock) {
+                DownloadHistoryStore.save(ctx, _history.value)
+            }
         }
     }
 
@@ -270,7 +273,7 @@ object DownloadRepository {
         val pausedItem = item.copy(status = DownloadItem.Status.PAUSED)
         _queue.update { q -> listOf(pausedItem) + q }
         persist()
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        repoScope.launch {
             kotlinx.coroutines.delay(delayMs)
             _queue.update { q ->
                 q.map { if (it.id == item.id) it.copy(status = DownloadItem.Status.QUEUED) else it }
@@ -349,18 +352,17 @@ object DownloadRepository {
         val scanned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             MediaStoreWriter.scanJecWeb(ctx)
         }
-        var snapshot: List<DownloadedItem> = emptyList()
         _history.update { cur ->
-            val merged = mergeHistory(cur, scanned)
-            snapshot = merged
-            merged
+            mergeHistory(cur, scanned)
         }
-        DownloadHistoryStore.save(ctx, snapshot)
+        synchronized(historySaveLock) {
+            DownloadHistoryStore.save(ctx, _history.value)
+        }
     }
 
     /** Публичный rescan для «Файл → Обновить список» */
     fun rescanHistory(ctx: Context) {
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        repoScope.launch {
             try {
                 rescanHistoryInternal(ctx)
                 android.util.Log.d("JecWeb", "rescanHistory done")
