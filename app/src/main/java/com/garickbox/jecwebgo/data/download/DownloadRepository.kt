@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 object DownloadRepository {
@@ -26,7 +28,7 @@ object DownloadRepository {
     private val repoScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
     )
-    private val historySaveLock = Any()
+    private val historySaveMutex = Mutex()
 
     @Volatile var paused: Boolean = false
     @Volatile var cancelled: Boolean = false
@@ -251,7 +253,7 @@ object DownloadRepository {
         }
         persist()
         repoScope.launch {
-            synchronized(historySaveLock) {
+            historySaveMutex.withLock {
                 DownloadHistoryStore.save(ctx, _history.value)
             }
         }
@@ -262,7 +264,7 @@ object DownloadRepository {
             h.filter { it.id != id }
         }
         repoScope.launch {
-            synchronized(historySaveLock) {
+            historySaveMutex.withLock {
                 DownloadHistoryStore.save(ctx, _history.value)
             }
         }
@@ -355,7 +357,7 @@ object DownloadRepository {
         _history.update { cur ->
             mergeHistory(cur, scanned)
         }
-        synchronized(historySaveLock) {
+        historySaveMutex.withLock {
             DownloadHistoryStore.save(ctx, _history.value)
         }
     }
