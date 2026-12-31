@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.garickbox.jecwebgo.data.store.SUB_PREF_OFF
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.ui.common.tvFocusable
 import kotlinx.coroutines.delay
@@ -172,7 +173,7 @@ internal fun SubtitleTrackSheet(
     subTracks: List<Pair<Int, String>>,
     spuTextScale: Float,
     mediaPlayer: MediaPlayer,
-    onSelected: () -> Unit,
+    onSelected: (String) -> Unit,
     onScaleChange: (Float) -> Unit,
     onScaleCommitted: () -> Unit,
     onSpuDelayChange: (Long) -> Unit = {},
@@ -192,7 +193,7 @@ internal fun SubtitleTrackSheet(
             focusRequester = if (curSpu == -1 || subTracks.none { it.first == curSpu }) firstFocus else null,
             onClick = {
                 mediaPlayer.spuTrack = -1
-                onSelected()
+                onSelected(SUB_PREF_OFF)
                 onDismiss()
             }
         )
@@ -203,7 +204,7 @@ internal fun SubtitleTrackSheet(
                 focusRequester = if (curSpu == id) firstFocus else null,
                 onClick = {
                     mediaPlayer.spuTrack = id
-                    onSelected()
+                    onSelected(name)
                     onDismiss()
                 }
             )
@@ -407,7 +408,7 @@ internal fun SpeedMenuSheet(
     onRateSelected: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val rates = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f) }
+    val rates = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
     val firstFocus = remember { FocusRequester() }
     val targetIdx = remember(playbackRate) {
         val found = rates.indexOfFirst { it == playbackRate }

@@ -55,7 +55,9 @@ import com.garickbox.jecwebgo.admin.AdminReceiver
 import com.garickbox.jecwebgo.admin.TouchBlockerService
 import com.garickbox.jecwebgo.data.store.PlayLogEntry
 import com.garickbox.jecwebgo.data.store.PlayLogStore
+import com.garickbox.jecwebgo.data.store.SUB_PREF_OFF
 import com.garickbox.jecwebgo.data.store.SettingsStore
+import com.garickbox.jecwebgo.data.store.clampPlaybackSpeed
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.domain.TorrentRepository
 import com.garickbox.jecwebgo.ui.common.TvCinema
@@ -135,6 +137,15 @@ internal fun matchAudioTrackByPref(tracks: List<Pair<Int, String>>, pref: String
         val nLower = name.lowercase()
         nLower.contains(pLower) || pLower.contains(nLower) || tokens.any { tok -> nLower.contains(tok) }
     }
+}
+
+internal fun matchSubtitleTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
+    if (pref.isBlank() || pref == SUB_PREF_OFF || tracks.isEmpty()) return null
+    matchAudioTrackByPref(tracks, pref)?.let { return it }
+    if (isRussianTrack(pref)) {
+        tracks.firstOrNull { (_, name) -> isRussianTrack(name) }?.let { return it }
+    }
+    return null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -289,6 +300,7 @@ private fun PlayerScreenImpl(
     var userSelectedAudio by remember { mutableStateOf(false) }
     var userSelectedSubs by remember { mutableStateOf(false) }
     var preferredAudioName by remember { mutableStateOf("") }
+    var preferredSubName by remember { mutableStateOf("") }
     var audioDelayPrefMs by remember { mutableLongStateOf(0L) }
     var spuDelayPrefMs by remember { mutableLongStateOf(0L) }
     // Снапшот состояния для scale-reload субтитров: reloadKey++ без смены URL не должен
@@ -323,6 +335,8 @@ private fun PlayerScreenImpl(
         val snapIdx = currentIdx
         val snapFile = currentFileName
         val snapAudio = preferredAudioName
+        val snapSub = preferredSubName
+        val snapSpeed = clampPlaybackSpeed(playbackRate)
         val nextWatched = if (snapDur > 0L && snapPos >= (snapDur * 0.88).toLong() && snapIdx > 0) {
             watchedEpisodes + snapIdx
         } else watchedEpisodes
@@ -344,6 +358,8 @@ private fun PlayerScreenImpl(
                             fileIndex = snapIdx,
                             fileName = snapFile,
                             audioPref = snapAudio,
+                            subPref = snapSub,
+                            playbackSpeed = snapSpeed,
                             watchedIndices = nextWatched.toList()
                         )
                     )
@@ -922,6 +938,14 @@ private fun PlayerScreenImpl(
                         if (log.audioPref.isNotBlank() && preferredAudioName.isBlank()) {
                             preferredAudioName = log.audioPref
                         }
+                        if (log.subPref.isNotBlank() && preferredSubName.isBlank()) {
+                            preferredSubName = log.subPref
+                        }
+                        val savedSpeed = clampPlaybackSpeed(log.playbackSpeed)
+                        if (savedSpeed != 1.0f && playbackRate == 1.0f) {
+                            playbackRate = savedSpeed
+                            runCatching { mediaPlayer.rate = savedSpeed }
+                        }
                         if (log.watchedIndices.isNotEmpty()) {
                             watchedEpisodes = watchedEpisodes + log.watchedIndices
                         }
@@ -1043,6 +1067,8 @@ private fun PlayerScreenImpl(
                                 fileIndex = currentIdx,
                                 fileName = currentFileName,
                                 audioPref = preferredAudioName,
+                                subPref = preferredSubName,
+                                playbackSpeed = clampPlaybackSpeed(playbackRate),
                                 watchedIndices = updatedWatched.toList()
                             )
                         )
@@ -1090,16 +1116,21 @@ private fun PlayerScreenImpl(
             val autoRusAudio = settings?.auto_russian_audio ?: true
             val autoRusSubs = settings?.auto_russian_subs ?: false
 
-            // Читаем сохранённую озвучку, если ещё не подгрузилась
-            if (preferredAudioName.isBlank() && (hash.isNotBlank() || localKey.isNotBlank())) {
-                val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                preferredAudioName = runCatching { PlayLogStore.findMatch(context, logMagnet, hash)?.audioPref }.getOrNull().orEmpty()
-            }
-            if ((hash.isNotBlank() || localKey.isNotBlank()) && audioDelayPrefMs == 0L && spuDelayPrefMs == 0L) {
+            // Читаем сохранённую озвучку, субтитры, скорость и задержки, если ещё не подгрузились
+            if ((hash.isNotBlank() || localKey.isNotBlank()) &&
+                (preferredAudioName.isBlank() || preferredSubName.isBlank() || (audioDelayPrefMs == 0L && spuDelayPrefMs == 0L))
+            ) {
                 val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
                 runCatching { PlayLogStore.findMatch(context, lm, hash) }.getOrNull()?.let { e ->
-                    audioDelayPrefMs = e.audioDelayMs
-                    spuDelayPrefMs = e.spuDelayMs
+                    if (preferredAudioName.isBlank()) preferredAudioName = e.audioPref
+                    if (preferredSubName.isBlank()) preferredSubName = e.subPref
+                    if (audioDelayPrefMs == 0L) audioDelayPrefMs = e.audioDelayMs
+                    if (spuDelayPrefMs == 0L) spuDelayPrefMs = e.spuDelayMs
+                    val savedSpeed = clampPlaybackSpeed(e.playbackSpeed)
+                    if (savedSpeed != 1.0f && playbackRate == 1.0f) {
+                        playbackRate = savedSpeed
+                        runCatching { mediaPlayer.rate = savedSpeed }
+                    }
                 }
             }
 
@@ -1118,16 +1149,32 @@ private fun PlayerScreenImpl(
             }
 
             if (!userSelectedSubs) {
-                if (!autoRusSubs) {
-                    if (mediaPlayer.spuTrack != -1) {
-                        mediaPlayer.spuTrack = -1
-                        android.util.Log.d("JecWeb", "subs disabled by default (spuTrack=-1)")
+                when {
+                    preferredSubName == SUB_PREF_OFF -> {
+                        if (mediaPlayer.spuTrack != -1) {
+                            mediaPlayer.spuTrack = -1
+                            android.util.Log.d("JecWeb", "pref subs: OFF")
+                        }
                     }
-                } else if (subTracks.isNotEmpty() && mediaPlayer.spuTrack == -1) {
-                    val rusSubs = subTracks.firstOrNull { (_, name) -> isRussianTrack(name) }
-                    if (rusSubs != null) {
-                        mediaPlayer.spuTrack = rusSubs.first
-                        android.util.Log.d("JecWeb", "auto subs: ${rusSubs.second} (id=${rusSubs.first})")
+                    preferredSubName.isNotBlank() && subTracks.isNotEmpty() -> {
+                        val subMatch = matchSubtitleTrackByPref(subTracks, preferredSubName)
+                        if (subMatch != null && mediaPlayer.spuTrack != subMatch.first) {
+                            mediaPlayer.spuTrack = subMatch.first
+                            android.util.Log.d("JecWeb", "pref subs: ${subMatch.second} (id=${subMatch.first})")
+                        }
+                    }
+                    !autoRusSubs -> {
+                        if (mediaPlayer.spuTrack != -1) {
+                            mediaPlayer.spuTrack = -1
+                            android.util.Log.d("JecWeb", "subs disabled by default (spuTrack=-1)")
+                        }
+                    }
+                    subTracks.isNotEmpty() && mediaPlayer.spuTrack == -1 -> {
+                        val rusSubs = subTracks.firstOrNull { (_, name) -> isRussianTrack(name) }
+                        if (rusSubs != null) {
+                            mediaPlayer.spuTrack = rusSubs.first
+                            android.util.Log.d("JecWeb", "auto subs: ${rusSubs.second} (id=${rusSubs.first})")
+                        }
                     }
                 }
             }
@@ -1135,7 +1182,8 @@ private fun PlayerScreenImpl(
             // Не помечаем загруженными, если треки ещё пустые: эффект перезапустится
             // по isPlaying/открытию шита и перечитает.
             if (audioTracks.isNotEmpty() || subTracks.isNotEmpty()) tracksLoadedOnce = true
-            if (!autoRusSubs && !userSelectedSubs) {
+            val shouldDisableSubsLate = preferredSubName == SUB_PREF_OFF || (preferredSubName.isBlank() && !autoRusSubs)
+            if (shouldDisableSubsLate && !userSelectedSubs) {
                 delay(1500)
                 if (!userSelectedSubs && mediaPlayer.spuTrack != -1) {
                     mediaPlayer.spuTrack = -1
@@ -1392,7 +1440,16 @@ private fun PlayerScreenImpl(
                     showSeriesButton = hash.isNotBlank(),
                     onScrubActivity = { keyActivityNonce++ },
                     onBack = { exitPlayer() },
-                    onPlaybackRateChange = { playbackRate = it; keyActivityNonce++ },
+                    onPlaybackRateChange = { rate ->
+                        val clamped = clampPlaybackSpeed(rate)
+                        playbackRate = clamped
+                        keyActivityNonce++
+                        val appCtx = context.applicationContext
+                        val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                        playerLogScope.launch {
+                            PlayLogStore.updatePlaybackSpeed(appCtx, lm, hash, clamped)
+                        }
+                    },
                     onOpenSpeedMenu = { audioSheet = false; subSheet = false; seriesSheet = false; aspectMenuSheet = false; sleepSheet = false; speedMenuSheet = true },
                     onOpenSleepMenu = { audioSheet = false; subSheet = false; seriesSheet = false; speedMenuSheet = false; aspectMenuSheet = false; sleepSheet = true },
                     onAspectIndexChange = { aspectIndex = it; keyActivityNonce++ },
@@ -1525,15 +1582,17 @@ private fun PlayerScreenImpl(
             onSelected = { trackName ->
                 userSelectedAudio = true
                 preferredAudioName = trackName
+                val appCtx = context.applicationContext
                 val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                scope.launch(Dispatchers.IO) {
-                    PlayLogStore.updateAudioPref(context, logMagnet, hash, trackName)
+                playerLogScope.launch {
+                    PlayLogStore.updateAudioPref(appCtx, logMagnet, hash, trackName)
                 }
             },
             onAudioDelayChange = { ms ->
                 audioDelayPrefMs = ms
+                val appCtx = context.applicationContext
                 val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                scope.launch(Dispatchers.IO) { PlayLogStore.updateDelays(context, lm, hash, audioDelayMs = ms) }
+                playerLogScope.launch { PlayLogStore.updateDelays(appCtx, lm, hash, audioDelayMs = ms) }
             },
             onDismiss = { audioSheet = false }
         )
@@ -1548,7 +1607,15 @@ private fun PlayerScreenImpl(
             subTracks = subTracks,
             spuTextScale = spuTextScale,
             mediaPlayer = mediaPlayer,
-            onSelected = { userSelectedSubs = true },
+            onSelected = { subName ->
+                userSelectedSubs = true
+                preferredSubName = subName
+                val appCtx = context.applicationContext
+                val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                playerLogScope.launch {
+                    PlayLogStore.updateSubPref(appCtx, logMagnet, hash, subName)
+                }
+            },
             onScaleChange = { spuTextScale = it },
             onScaleCommitted = {
                 // Снапшот перед reload: позиция/скорость/дорожки вернутся после перезагрузки
@@ -1562,8 +1629,9 @@ private fun PlayerScreenImpl(
             },
             onSpuDelayChange = { ms ->
                 spuDelayPrefMs = ms
+                val appCtx = context.applicationContext
                 val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                scope.launch(Dispatchers.IO) { PlayLogStore.updateDelays(context, lm, hash, spuDelayMs = ms) }
+                playerLogScope.launch { PlayLogStore.updateDelays(appCtx, lm, hash, spuDelayMs = ms) }
             },
             onDismiss = { subSheet = false }
         )
@@ -1592,7 +1660,15 @@ private fun PlayerScreenImpl(
         SpeedMenuSheet(
             playbackRate = playbackRate,
             mediaPlayer = mediaPlayer,
-            onRateSelected = { playbackRate = it },
+            onRateSelected = { rate ->
+                val clamped = clampPlaybackSpeed(rate)
+                playbackRate = clamped
+                val appCtx = context.applicationContext
+                val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
+                playerLogScope.launch {
+                    PlayLogStore.updatePlaybackSpeed(appCtx, lm, hash, clamped)
+                }
+            },
             onDismiss = { speedMenuSheet = false }
         )
     }
