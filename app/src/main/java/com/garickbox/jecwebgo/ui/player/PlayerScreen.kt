@@ -65,6 +65,7 @@ import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.videolan.libvlc.LibVLC
@@ -123,7 +124,9 @@ fun PlayerScreen(
     }
 }
 
-private fun matchAudioTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
+private val playerLogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+internal fun matchAudioTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
     if (pref.isBlank() || tracks.isEmpty()) return null
     tracks.firstOrNull { it.second.equals(pref, ignoreCase = true) }?.let { return it }
     val pLower = pref.lowercase()
@@ -325,10 +328,11 @@ private fun PlayerScreenImpl(
         } else watchedEpisodes
         if (nextWatched !== watchedEpisodes) watchedEpisodes = nextWatched
         if ((hash.isNotBlank() || localKey.isNotBlank()) && snapPos > 30_000L && snapDur > 0L) {
-            CoroutineScope(Dispatchers.IO).launch {
+            val appCtx = context.applicationContext
+            playerLogScope.launch {
                 try {
                     PlayLogStore.add(
-                        context,
+                        appCtx,
                         PlayLogEntry(
                             type = "phone",
                             title = mainTitle,

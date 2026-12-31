@@ -252,20 +252,22 @@ object DownloadRepository {
             listOf(newItem) + cur
         }
         persist()
+        val appContext = ctx.applicationContext
         repoScope.launch {
             historySaveMutex.withLock {
-                DownloadHistoryStore.save(ctx, _history.value)
+                DownloadHistoryStore.save(appContext, _history.value)
             }
         }
     }
 
     fun removeHistory(ctx: Context, id: String) {
+        val appContext = ctx.applicationContext
         _history.update { h ->
             h.filter { it.id != id }
         }
         repoScope.launch {
             historySaveMutex.withLock {
-                DownloadHistoryStore.save(ctx, _history.value)
+                DownloadHistoryStore.save(appContext, _history.value)
             }
         }
     }
@@ -364,9 +366,10 @@ object DownloadRepository {
 
     /** Публичный rescan для «Файл → Обновить список» */
     fun rescanHistory(ctx: Context) {
+        val appContext = ctx.applicationContext
         repoScope.launch {
             try {
-                rescanHistoryInternal(ctx)
+                rescanHistoryInternal(appContext)
                 android.util.Log.d("JecWeb", "rescanHistory done")
             } catch (e: Exception) {
                 android.util.Log.e("JecWeb", "rescanHistory fail: ${e.message}")

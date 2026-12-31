@@ -442,16 +442,4 @@ object TorrentRepository {
             "🎬 Подключение к торренту..."
         }
     }
-
-    fun streamM3U(
-        hash: String,
-        ip: String = "127.0.0.1",
-        port: Int = com.garickbox.jecwebgo.torrent.TorrServerLauncher.port
-    ) = "http://$ip:$port/stream?link=$hash&m3u"
-
-    fun streamPlay(
-        hash: String,
-        ip: String = "127.0.0.1",
-        port: Int = com.garickbox.jecwebgo.torrent.TorrServerLauncher.port
-    ) = "http://$ip:$port/stream?link=$hash&index=1&play"
 }
