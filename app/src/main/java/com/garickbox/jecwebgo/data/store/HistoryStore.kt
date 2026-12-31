@@ -2,6 +2,7 @@ package com.garickbox.jecwebgo.data.store
 
 import android.content.Context
 import android.util.Log
+import com.garickbox.jecwebgo.util.writeAtomicText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,7 +19,6 @@ object HistoryStore {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val mutex = Mutex()
     private fun file(ctx: Context) = File(ctx.filesDir, "history.json")
-    private fun tmpFile(ctx: Context) = File(ctx.filesDir, "history.json.tmp")
 
     private fun readUnsafe(ctx: Context): List<HistoryEntry> = try {
         val f = file(ctx)
@@ -27,16 +27,13 @@ object HistoryStore {
             val txt = f.readText()
             if (txt.isBlank()) emptyList() else json.decodeFromString<List<HistoryEntry>>(txt)
         }
-    } catch (_: Exception) { emptyList() }
+    } catch (e: Exception) {
+        Log.e("JecWeb", "history.load fail: ${e.message}")
+        emptyList()
+    }
 
     private fun writeAtomicUnsafe(ctx: Context, items: List<HistoryEntry>) {
-        val encoded = json.encodeToString<List<HistoryEntry>>(items)
-        val tmp = tmpFile(ctx)
-        tmp.writeText(encoded)
-        if (!tmp.renameTo(file(ctx))) {
-            file(ctx).writeText(encoded)
-            tmp.delete()
-        }
+        writeAtomicText(file(ctx), json.encodeToString<List<HistoryEntry>>(items))
     }
 
     suspend fun list(ctx: Context): List<HistoryEntry> = withContext(Dispatchers.IO) {

@@ -2,6 +2,7 @@ package com.garickbox.jecwebgo.data.store
 
 import android.content.Context
 import android.util.Log
+import com.garickbox.jecwebgo.util.writeAtomicText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,7 +35,6 @@ object PlayLogStore {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val mutex = Mutex()
     private fun file(ctx: Context) = File(ctx.filesDir, "play_log.json")
-    private fun tmpFile(ctx: Context) = File(ctx.filesDir, "play_log.json.tmp")
 
     private fun readUnsafe(ctx: Context): List<PlayLogEntry> = try {
         val f = file(ctx)
@@ -43,16 +43,13 @@ object PlayLogStore {
             val txt = f.readText()
             if (txt.isBlank()) emptyList() else json.decodeFromString<List<PlayLogEntry>>(txt)
         }
-    } catch (_: Exception) { emptyList() }
+    } catch (e: Exception) {
+        Log.e("JecWeb", "playLog.load fail: ${e.message}")
+        emptyList()
+    }
 
     private fun writeAtomicUnsafe(ctx: Context, items: List<PlayLogEntry>) {
-        val encoded = json.encodeToString<List<PlayLogEntry>>(items)
-        val tmp = tmpFile(ctx)
-        tmp.writeText(encoded)
-        if (!tmp.renameTo(file(ctx))) {
-            file(ctx).writeText(encoded)
-            tmp.delete()
-        }
+        writeAtomicText(file(ctx), json.encodeToString<List<PlayLogEntry>>(items))
     }
 
     private fun matchesEntry(old: PlayLogEntry, targetMagnet: String, targetHash: String): Boolean {

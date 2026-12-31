@@ -2,6 +2,7 @@ package com.garickbox.jecwebgo.data.store
 
 import android.content.Context
 import com.garickbox.jecwebgo.data.download.DownloadRequest
+import com.garickbox.jecwebgo.util.writeAtomicText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,20 +31,11 @@ object DownloadStateStore {
     private val pending = AtomicReference<Pair<Context, List<PersistedDownload>>?>(null)
 
     private fun file(ctx: Context) = File(ctx.filesDir, "downloads_state.json")
-    private fun tmpFile(ctx: Context) = File(ctx.filesDir, "downloads_state.json.tmp")
 
     internal fun encodeState(items: List<PersistedDownload>): String = json.encodeToString(items)
 
     internal fun decodeState(txt: String): List<PersistedDownload> =
         if (txt.isBlank()) emptyList() else json.decodeFromString<List<PersistedDownload>>(txt)
-
-    internal fun writeAtomic(target: File, tmp: File, encoded: String) {
-        tmp.writeText(encoded)
-        if (!tmp.renameTo(target)) {
-            target.writeText(encoded)
-            tmp.delete()
-        }
-    }
 
     fun load(ctx: Context): List<PersistedDownload> = try {
         val f = file(ctx)
@@ -70,7 +62,7 @@ object DownloadStateStore {
                 val (appCtx, items) = snapshot
                 try {
                     val encoded = encodeState(items)
-                    writeAtomic(file(appCtx), tmpFile(appCtx), encoded)
+                    writeAtomicText(file(appCtx), encoded)
                 } catch (e: Exception) {
                     android.util.Log.e("JecWeb", "state.save fail: ${e.message}")
                 }

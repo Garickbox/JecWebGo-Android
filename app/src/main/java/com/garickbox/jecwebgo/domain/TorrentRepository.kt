@@ -9,9 +9,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 
 @androidx.compose.runtime.Immutable
 data class TorrentFile(val id: Int, val path: String, val length: Long)
@@ -19,13 +17,9 @@ data class TorrentFile(val id: Int, val path: String, val length: Long)
 object TorrentRepository {
     private val BASE: String get() = com.garickbox.jecwebgo.torrent.TorrServerLauncher.baseUrl()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val media = "application/json; charset=utf-8".toMediaType()
     private val downloadProbeClient = HttpClient.newDerivedClient(connectSec = 3, readSec = 15)
 
-    private fun post(body: String): String {
-        val req = Request.Builder().url("$BASE/torrents").post(body.toRequestBody(media)).build()
-        return HttpClient.client.newCall(req).execute().use { it.body?.string().orEmpty() }
-    }
+    private fun post(body: String): String = HttpClient.postJson("$BASE/torrents", body)
 
     suspend fun add(magnet: String): String? = withContext(Dispatchers.IO) {
         try {

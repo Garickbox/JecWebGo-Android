@@ -2,16 +2,10 @@ package com.garickbox.jecwebgo.data.store
 
 import com.garickbox.jecwebgo.data.download.DownloadRequest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 
 class DownloadStateStoreTest {
-
-    @get:Rule
-    val tempFolder = TemporaryFolder()
 
     @Test
     fun `encode and decode round trip preserves items`() {
@@ -40,18 +34,5 @@ class DownloadStateStoreTest {
     @Test
     fun `decode blank string returns empty list`() {
         assertTrue(DownloadStateStore.decodeState("   ").isEmpty())
-    }
-
-    @Test
-    fun `writeAtomic replaces target file and removes tmp`() {
-        val dir = tempFolder.newFolder("state")
-        val target = dir.resolve("downloads_state.json")
-        val tmp = dir.resolve("downloads_state.json.tmp")
-        target.writeText("old")
-
-        DownloadStateStore.writeAtomic(target, tmp, "[{\"id\":\"1\"}]")
-
-        assertEquals("[{\"id\":\"1\"}]", target.readText())
-        assertFalse(tmp.exists())
     }
 }

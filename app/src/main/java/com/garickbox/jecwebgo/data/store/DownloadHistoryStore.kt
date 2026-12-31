@@ -2,6 +2,7 @@ package com.garickbox.jecwebgo.data.store
 
 import android.content.Context
 import com.garickbox.jecwebgo.data.download.DownloadedItem
+import com.garickbox.jecwebgo.util.writeAtomicText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,7 +16,6 @@ object DownloadHistoryStore {
     private val mutex = Mutex()  // сериализует save() — два параллельных writeText ломали файл
 
     private fun file(ctx: Context) = File(ctx.filesDir, "downloads.json")
-    private fun tmpFile(ctx: Context) = File(ctx.filesDir, "downloads.json.tmp")
 
     fun load(ctx: Context): List<DownloadedItem> {
         return try {
@@ -35,12 +35,7 @@ object DownloadHistoryStore {
     suspend fun save(ctx: Context, items: List<DownloadedItem>): Unit = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
-                val tmp = tmpFile(ctx)
-                tmp.writeText(json.encodeToString(items))
-                if (!tmp.renameTo(file(ctx))) {
-                    file(ctx).writeText(json.encodeToString(items))
-                    tmp.delete()
-                }
+                writeAtomicText(file(ctx), json.encodeToString(items))
             } catch (e: Exception) {
                 android.util.Log.e("JecWeb", "history.save fail: ${e.message}")
             }

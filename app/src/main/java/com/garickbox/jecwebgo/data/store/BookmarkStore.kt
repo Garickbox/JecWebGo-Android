@@ -3,6 +3,7 @@ package com.garickbox.jecwebgo.data.store
 import android.content.Context
 import android.util.Log
 import com.garickbox.jecwebgo.domain.model.SearchItem
+import com.garickbox.jecwebgo.util.writeAtomicText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,7 +20,6 @@ object BookmarkStore {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val mutex = Mutex()
     private fun file(ctx: Context) = File(ctx.filesDir, "bookmarks.json")
-    private fun tmpFile(ctx: Context) = File(ctx.filesDir, "bookmarks.json.tmp")
 
     private fun readUnsafe(ctx: Context): List<Bookmark> = try {
         val f = file(ctx)
@@ -28,16 +28,13 @@ object BookmarkStore {
             val txt = f.readText()
             if (txt.isBlank()) emptyList() else json.decodeFromString<List<Bookmark>>(txt)
         }
-    } catch (_: Exception) { emptyList() }
+    } catch (e: Exception) {
+        Log.e("JecWeb", "bookmarks.load fail: ${e.message}")
+        emptyList()
+    }
 
     private fun writeAtomicUnsafe(ctx: Context, items: List<Bookmark>) {
-        val encoded = json.encodeToString<List<Bookmark>>(items)
-        val tmp = tmpFile(ctx)
-        tmp.writeText(encoded)
-        if (!tmp.renameTo(file(ctx))) {
-            file(ctx).writeText(encoded)
-            tmp.delete()
-        }
+        writeAtomicText(file(ctx), json.encodeToString<List<Bookmark>>(items))
     }
 
     suspend fun list(ctx: Context): List<Bookmark> = withContext(Dispatchers.IO) {
