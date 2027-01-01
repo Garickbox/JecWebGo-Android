@@ -79,7 +79,7 @@ internal fun BoxScope.PlayerControlsOverlay(
     playbackRate: Float,
     aspectIndex: Int,
     sleepTimerEndMs: Long,
-    sleepTimerRemaining: Long,
+    stopAtFileEnd: Boolean = false,
     audioTracksCount: Int,
     subTracksCount: Int,
     seriesList: List<TorrentFile>,
@@ -221,27 +221,11 @@ internal fun BoxScope.PlayerControlsOverlay(
                 Text("${playbackRate}x", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            Box(
-                modifier = Modifier
-                    .height(34.dp)
-                    .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.04f)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(if (sleepTimerEndMs > 0L) TvCinema.AccentSoft else Color(0xB8121520))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onOpenSleepMenu
-                    )
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val txt = if (sleepTimerEndMs > 0L) {
-                    val m = (sleepTimerRemaining / 60000).toInt()
-                    val s = ((sleepTimerRemaining / 1000) % 60).toInt()
-                    "🌙 %d:%02d".format(m, s)
-                } else "🌙"
-                Text(txt, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
+            SleepTimerPill(
+                sleepTimerEndMs = sleepTimerEndMs,
+                stopAtFileEnd = stopAtFileEnd,
+                onClick = onOpenSleepMenu
+            )
 
             val aspectLabelsTop = listOf("Auto", "16:9", "4:3", "1:1", "21:9")
             Box(
@@ -687,18 +671,80 @@ internal fun PlayerLockedOverlay(
 }
 
 @Composable
+private fun SleepTimerPill(
+    sleepTimerEndMs: Long,
+    stopAtFileEnd: Boolean,
+    onClick: () -> Unit
+) {
+    var remMs by remember(sleepTimerEndMs) {
+        mutableLongStateOf(if (sleepTimerEndMs > 0L) (sleepTimerEndMs - System.currentTimeMillis()).coerceAtLeast(0L) else 0L)
+    }
+    LaunchedEffect(sleepTimerEndMs) {
+        if (sleepTimerEndMs <= 0L) {
+            remMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val left = (sleepTimerEndMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            remMs = left
+            if (left <= 0L) break
+            delay(if (left <= 60_000L) 1_000L else 10_000L)
+        }
+    }
+    val active = sleepTimerEndMs > 0L || stopAtFileEnd
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 17.dp, borderWidth = 2.5.dp, scaleOnFocus = 1.04f)
+            .clip(RoundedCornerShape(17.dp))
+            .background(if (active) TvCinema.AccentSoft else Color(0xB8121520))
+            .tvClickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val txt = when {
+            sleepTimerEndMs > 0L -> formatSleepRemaining(remMs)
+            stopAtFileEnd -> "🌙 конец"
+            else -> "🌙"
+        }
+        Text(txt, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+private fun formatSleepRemaining(remMs: Long): String {
+    val totalSec = (remMs / 1000L).coerceAtLeast(0L)
+    val m = totalSec / 60L
+    val s = totalSec % 60L
+    return if (totalSec <= 60L) "🌙 %d:%02d".format(m, s) else "🌙 ${m}м"
+}
+
+@Composable
 internal fun BoxScope.SleepTimerBadges(
     firstFrameReady: Boolean,
     sleepTimerEndMs: Long,
-    sleepTimerRemaining: Long,
+    stopAtFileEnd: Boolean = false,
     controlsVisible: Boolean,
     lockIconPulse: Boolean
 ) {
-    if (firstFrameReady && sleepTimerEndMs > 0L && sleepTimerRemaining in 1L..60000L) {
-        val mm = (sleepTimerRemaining / 60000L).toInt()
-        val ss = ((sleepTimerRemaining / 1000L) % 60L).toInt()
+    if (!firstFrameReady || (sleepTimerEndMs <= 0L && !stopAtFileEnd)) return
+    var remMs by remember(sleepTimerEndMs) {
+        mutableLongStateOf(if (sleepTimerEndMs > 0L) (sleepTimerEndMs - System.currentTimeMillis()).coerceAtLeast(0L) else 0L)
+    }
+    LaunchedEffect(sleepTimerEndMs) {
+        if (sleepTimerEndMs <= 0L) {
+            remMs = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            val left = (sleepTimerEndMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            remMs = left
+            if (left <= 0L) break
+            delay(if (left <= 60_000L) 1_000L else 10_000L)
+        }
+    }
+    if (sleepTimerEndMs > 0L && remMs in 1L..60_000L) {
         Text(
-            "🌙 %d:%02d".format(mm, ss),
+            formatSleepRemaining(remMs),
             color = Color.White,
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
@@ -709,12 +755,10 @@ internal fun BoxScope.SleepTimerBadges(
                 .background(TvCinema.PanelGlass)
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         )
-    }
-    if (firstFrameReady && sleepTimerEndMs > 0L && sleepTimerRemaining > 60000L && (controlsVisible || lockIconPulse)) {
-        val mm = (sleepTimerRemaining / 60000L).toInt()
-        val ss = ((sleepTimerRemaining / 1000L) % 60L).toInt()
+    } else if (controlsVisible || lockIconPulse) {
+        val label = if (sleepTimerEndMs > 0L) formatSleepRemaining(remMs) else "🌙 конец"
         Text(
-            "🌙 %d:%02d".format(mm, ss),
+            label,
             color = Color.White.copy(alpha = 0.72f),
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,

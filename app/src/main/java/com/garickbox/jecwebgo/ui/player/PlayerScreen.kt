@@ -9,7 +9,6 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
-import android.app.admin.DevicePolicyManager
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.SurfaceView
 import android.view.ViewGroup
@@ -51,7 +50,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.garickbox.jecwebgo.admin.AdminReceiver
 import com.garickbox.jecwebgo.admin.TouchBlockerService
 import com.garickbox.jecwebgo.data.store.PlayLogEntry
 import com.garickbox.jecwebgo.data.store.PlayLogStore
@@ -170,7 +168,6 @@ private fun PlayerScreenImpl(
     val useTextureView = hwMode == "auto"
 
     val activity = remember(context) { context.findActivity() }
-    val dpm = remember(context) { context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager }
     DisposableEffect(activity) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
@@ -322,7 +319,6 @@ private fun PlayerScreenImpl(
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var stopAtFileEnd by remember { mutableStateOf(false) }
     var sleepSheet by remember { mutableStateOf(false) }
-    var sleepTimerRemaining by remember { mutableLongStateOf(0L) }
     var uiLocked by remember { mutableStateOf(false) }
     var lockIconPulse by remember { mutableStateOf(false) }
     var restrictedSettingsDialog by remember { mutableStateOf(false) }
@@ -559,6 +555,16 @@ private fun PlayerScreenImpl(
                     if (stopAtFileEnd) {
                         android.util.Log.d("JecWeb", "EndReached: sleep timer stopAtFileEnd -> pause")
                         runCatching { mediaPlayer.pause() }
+                        savePlaybackPositionNow()
+                        wakeLock?.let { if (it.isHeld) it.release() }
+                        wakeLock = null
+                        TouchBlockerService.stop(context)
+                        scope.launch(Dispatchers.Main) {
+                            context.toast("🌙 Таймер сна: пауза", Toast.LENGTH_LONG)
+                        }
+                        stopAtFileEnd = false
+                        sleepTimerMinutes = 0
+                        sleepTimerEndMs = 0L
                         return@EventListener
                     }
                     scope.launch(Dispatchers.Main) {
@@ -768,32 +774,16 @@ private fun PlayerScreenImpl(
     }
 
     LaunchedEffect(sleepTimerEndMs) {
-        if (sleepTimerEndMs <= 0L) {
-            sleepTimerRemaining = 0L
-            return@LaunchedEffect
-        }
-        while (true) {
-            val rem = sleepTimerEndMs - System.currentTimeMillis()
-            sleepTimerRemaining = rem.coerceAtLeast(0L)
-            if (rem <= 0L) break
-            delay(1000L)
-        }
+        if (sleepTimerEndMs <= 0L) return@LaunchedEffect
+        val waitMs = sleepTimerEndMs - System.currentTimeMillis()
+        if (waitMs > 0L) delay(waitMs)
         android.util.Log.d("JecWeb", "sleep timer FIRED")
         runCatching { mediaPlayer.pause() }
+        savePlaybackPositionNow()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         TouchBlockerService.stop(context)
         context.toast("🌙 Таймер сна: пауза", Toast.LENGTH_LONG)
-        delay(500L)
-        val act = activity ?: context.findActivity()
-        if (AdminReceiver.isActive(context)) {
-            try { dpm.lockNow() } catch (_: Exception) {}
-        }
-        try {
-            act?.finishAndRemoveTask()
-        } catch (_: Exception) {
-            try { act?.finishAffinity() } catch (_: Exception) {}
-        }
         sleepTimerEndMs = 0L
         sleepTimerMinutes = 0
         stopAtFileEnd = false
@@ -806,6 +796,9 @@ private fun PlayerScreenImpl(
         onDispose {
             PipState.playerStopper = null
             wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
+            sleepTimerEndMs = 0L
+            stopAtFileEnd = false
             // Плеер ушёл из композиции (в т.ч. закрыли PiP-окошко) — звук в фоне недопустим
             runCatching { mediaPlayer.stop() }
             localPfd?.let { runCatching { it.close() } }
@@ -1428,7 +1421,7 @@ private fun PlayerScreenImpl(
                     playbackRate = playbackRate,
                     aspectIndex = aspectIndex,
                     sleepTimerEndMs = sleepTimerEndMs,
-                    sleepTimerRemaining = sleepTimerRemaining,
+                    stopAtFileEnd = stopAtFileEnd,
                     audioTracksCount = audioTracks.size,
                     subTracksCount = subTracks.size,
                     seriesList = seriesList,
@@ -1557,7 +1550,7 @@ private fun PlayerScreenImpl(
             SleepTimerBadges(
                 firstFrameReady = firstFrameReady,
                 sleepTimerEndMs = sleepTimerEndMs,
-                sleepTimerRemaining = sleepTimerRemaining,
+                stopAtFileEnd = stopAtFileEnd,
                 controlsVisible = controlsVisible,
                 lockIconPulse = lockIconPulse
             )

@@ -318,10 +318,14 @@ internal fun SleepTimerSheet(
             mutableIntStateOf(if (sleepTimerMinutes > 0) sleepTimerMinutes else 30)
         }
         var toEnd by remember { mutableStateOf(stopAtFileEnd && canEnd) }
-        fun fmtMin(m: Int): String = if (m >= 60) {
-            val h = m / 60; val r = m % 60
-            if (r == 0) "${h}ч" else "${h}ч ${r}м"
-        } else "${m}м"
+        fun fmtMin(m: Int): String = when {
+            m <= 0 -> "Выкл"
+            m >= 60 -> {
+                val h = m / 60; val r = m % 60
+                if (r == 0) "${h}ч" else "${h}ч ${r}м"
+            }
+            else -> "${m}м"
+        }
         Row(
             Modifier.fillMaxWidth().padding(vertical = 6.dp).focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
@@ -355,8 +359,8 @@ internal fun SleepTimerSheet(
             Modifier.fillMaxWidth().padding(vertical = 4.dp).focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf(15, 30, 45, 60).forEach { preset ->
-                val sel = !toEnd && minutes == preset
+            listOf(0, 15, 30, 45, 60).forEach { preset ->
+                val sel = !toEnd && ((preset == 0 && minutes == 0) || (preset > 0 && minutes == preset))
                 OutlinedButton(
                     onClick = { minutes = preset; toEnd = false },
                     modifier = Modifier.weight(1f).tvFocusable(focusedBorderColor = SheetAccent, cornerRadius = 8.dp),
@@ -365,13 +369,13 @@ internal fun SleepTimerSheet(
                         contentColor = if (sel) SheetAccent else Color.White
                     ),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                ) { Text("${preset}м", fontSize = 12.sp) }
+                ) { Text(if (preset == 0) "Выкл" else "${preset}м", fontSize = 11.sp, maxLines = 1) }
             }
         }
         if (canEnd) {
             SheetOptionRow(
                 selected = toEnd,
-                label = "До конца фильма",
+                label = "До конца серии",
                 onClick = { toEnd = !toEnd }
             )
         }
