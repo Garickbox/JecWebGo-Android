@@ -47,6 +47,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -215,20 +218,49 @@ fun HomeScreen(
         PlayActions.playPhone(ctx, scope, chosen.magnet, chosen.title, chosen.poster, chosen.description)
     }
 
-    val continueItems = remember(playLogs) {
-        buildContinueWatching(playLogs, limit = 10)
+    val catalogByMagnetOrHash = remember(s.items) {
+        val mMap = HashMap<String, Pair<GroupedTorrent, TorrentItem>>()
+        val hMap = HashMap<String, Pair<GroupedTorrent, TorrentItem>>()
+        for (g in s.items) {
+            for (item in g.items) {
+                if (item.magnet.isNotBlank()) {
+                    mMap.putIfAbsent(item.magnet, g to item)
+                    val h = MagnetUtil.hashOf(item.magnet).lowercase()
+                    if (h.isNotBlank()) hMap.putIfAbsent(h, g to item)
+                }
+            }
+        }
+        Triple(mMap, hMap, hMap.keys.toSet())
     }
 
-    val continueGroups = remember(s.items, continueItems) {
+    fun matchCatalogForContinue(entry: PlayLogEntry): Pair<GroupedTorrent, TorrentItem>? {
+        val (mMap, hMap, _) = catalogByMagnetOrHash
+        if (entry.magnet.isNotBlank()) {
+            mMap[entry.magnet]?.let { return it }
+        }
+        val h = entry.hash.trim().lowercase()
+        if (h.isNotBlank()) {
+            hMap[h]?.let { return it }
+        }
+        return null
+    }
+
+    val continueItems = remember(playLogs, catalogByMagnetOrHash) {
+        buildContinueWatching(
+            entries = playLogs,
+            limit = 10,
+            playableHashes = catalogByMagnetOrHash.third
+        )
+    }
+
+    val continueGroups = remember(continueItems, catalogByMagnetOrHash) {
         val out = mutableListOf<GroupedTorrent>()
         for (cw in continueItems) {
             val log = cw.entry
-            val matched = s.items.firstOrNull { g ->
-                g.items.any { it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true)) }
-            }
+            val matched = matchCatalogForContinue(log)?.first
             if (matched != null) {
                 out.add(matched)
-            } else if (log.magnet.startsWith("magnet:")) {
+            } else if (log.magnet.trim().startsWith("magnet:", ignoreCase = true)) {
                 val synthetic = TorrentItem(
                     title = log.title,
                     magnet = log.magnet,
@@ -253,23 +285,28 @@ fun HomeScreen(
         out
     }
 
-    fun matchPosterForContinue(entry: PlayLogEntry): String {
-        val matched = s.items.firstOrNull { g ->
-            g.items.any { it.magnet == entry.magnet || (entry.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(entry.hash, true)) }
+    var focusedContinueKey by remember { mutableStateOf<String?>(null) }
+    var pendingContinueFocusKey by remember { mutableStateOf<String?>(null) }
+    var pendingContinueFocusHero by remember { mutableStateOf(false) }
+    var pendingRemoveContinue by remember { mutableStateOf<ContinueWatchingItem?>(null) }
+
+    LaunchedEffect(continueItems, pendingContinueFocusHero) {
+        if (isTv && pendingContinueFocusHero && continueItems.isEmpty()) {
+            delay(50)
+            runCatching { topDownFocusTarget.requestFocus() }
+            pendingContinueFocusHero = false
         }
-        return matched?.poster.orEmpty()
     }
+
+    fun matchPosterForContinue(entry: PlayLogEntry): String =
+        matchCatalogForContinue(entry)?.first?.poster.orEmpty()
 
     fun playContinueItem(cw: ContinueWatchingItem) {
         val log = cw.entry
-        val matched = s.items.firstOrNull { g ->
-            g.items.any { it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true)) }
-        }
-        val matchedItem = matched?.items?.firstOrNull {
-            it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true))
-        }
-        val magnet = matchedItem?.magnet ?: log.magnet
-        if (magnet.isBlank()) {
+        val matched = matchCatalogForContinue(log)
+        val magnet = matched?.second?.magnet?.takeIf { it.startsWith("magnet:", ignoreCase = true) }
+            ?: log.magnet.trim()
+        if (!magnet.startsWith("magnet:", ignoreCase = true)) {
             ctx.toast("Нет ссылки для запуска")
             return
         }
@@ -277,13 +314,31 @@ fun HomeScreen(
             ctx = ctx,
             scope = scope,
             magnet = magnet,
-            title = matchedItem?.title ?: log.title,
-            poster = matched?.poster.orEmpty(),
-            description = matched?.description.orEmpty()
+            title = matched?.second?.title ?: log.title,
+            poster = matched?.first?.poster.orEmpty(),
+            description = matched?.first?.description.orEmpty(),
+            preferredFileIndex = null,
+            forcePlay = true
         )
     }
 
     fun removeContinueItem(cw: ContinueWatchingItem) {
+        val curKey = continueKeyOf(cw.entry)
+        val idx = continueItems.indexOfFirst { continueKeyOf(it.entry) == curKey }
+        val nextKey = when {
+            idx >= 0 && idx + 1 < continueItems.size -> continueKeyOf(continueItems[idx + 1].entry)
+            idx > 0 -> continueKeyOf(continueItems[idx - 1].entry)
+            else -> null
+        }
+        if (isTv) {
+            if (nextKey != null) {
+                pendingContinueFocusKey = nextKey
+                focusedContinueKey = nextKey
+            } else {
+                pendingContinueFocusHero = true
+                focusedContinueKey = null
+            }
+        }
         val appCtx = ctx.applicationContext
         val log = cw.entry
         scope.launch {
@@ -639,8 +694,12 @@ fun HomeScreen(
                                     isTv = true,
                                     isLowRam = isLowRam,
                                     posterFor = ::matchPosterForContinue,
+                                    focusedKey = focusedContinueKey,
+                                    pendingFocusKey = pendingContinueFocusKey,
+                                    onCardFocused = { focusedContinueKey = it },
+                                    onPendingFocusConsumed = { pendingContinueFocusKey = null },
                                     onPlay = ::playContinueItem,
-                                    onRemove = ::removeContinueItem
+                                    onRemove = { cw -> pendingRemoveContinue = cw }
                                 )
                             }
                         }
@@ -825,6 +884,32 @@ fun HomeScreen(
         UpdatePromptDialog(info = info, onLater = { pendingUpdate = null })
     }
 
+    pendingRemoveContinue?.let { cw ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveContinue = null },
+            containerColor = if (isTv) TvCinema.Surface else MaterialTheme.colorScheme.surface,
+            titleContentColor = if (isTv) Color.White else MaterialTheme.colorScheme.onSurface,
+            textContentColor = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant,
+            title = { Text("Убрать из «Продолжить»?") },
+            text = { Text(cw.title) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRemoveContinue = null
+                        removeContinueItem(cw)
+                    },
+                    modifier = Modifier.tvFocusable(focusedBorderColor = Color(0xFFFF6B6B), cornerRadius = 10.dp, liteMode = isLowRam)
+                ) { Text("Убрать", color = Color(0xFFFF8A8A)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingRemoveContinue = null },
+                    modifier = Modifier.tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, liteMode = isLowRam)
+                ) { Text("Отмена") }
+            }
+        )
+    }
+
     selected?.let { g ->
         val savedLog = if (isTv) matchLogForGroup(g) else null
         DetailsDialog(
@@ -860,10 +945,27 @@ private fun ContinueWatchingRow(
     isTv: Boolean,
     isLowRam: Boolean,
     posterFor: (PlayLogEntry) -> String,
+    focusedKey: String? = null,
+    pendingFocusKey: String? = null,
+    onCardFocused: (String) -> Unit = {},
+    onPendingFocusConsumed: () -> Unit = {},
     onPlay: (ContinueWatchingItem) -> Unit,
     onRemove: (ContinueWatchingItem) -> Unit
 ) {
     val horizPad = if (isTv) 28.dp else 4.dp
+    val pendingFocusRequester = remember { FocusRequester() }
+    val activeItem = remember(items, focusedKey) {
+        items.firstOrNull { continueKeyOf(it.entry) == focusedKey } ?: items.firstOrNull()
+    }
+
+    LaunchedEffect(items, pendingFocusKey) {
+        if (isTv && pendingFocusKey != null && items.any { continueKeyOf(it.entry) == pendingFocusKey }) {
+            delay(60)
+            runCatching { pendingFocusRequester.requestFocus() }
+            onPendingFocusConsumed()
+        }
+    }
+
     Column(Modifier.fillMaxWidth().padding(top = if (isTv) 4.dp else 2.dp, bottom = if (isTv) 12.dp else 8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = horizPad, vertical = 4.dp),
@@ -882,21 +984,54 @@ private fun ContinueWatchingRow(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
+            if (isTv && activeItem != null) {
+                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .tvFocusable(
+                            focusedBorderColor = Color(0xFFFF6B6B),
+                            cornerRadius = 15.dp,
+                            borderWidth = 2.dp,
+                            liteMode = isLowRam
+                        )
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Color(0x28E53935))
+                        .tvClickable { onRemove(activeItem) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "🗑 Убрать: ${activeItem.title.take(18)}",
+                        color = Color(0xFFFFC2C2),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
         }
         LazyRow(
-            modifier = Modifier.fillMaxWidth().focusGroup(),
-            contentPadding = PaddingValues(horizontal = horizPad, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = horizPad, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             lazyItems(
                 items = items,
-                key = { cw -> "cw_${cw.entry.hash.ifBlank { cw.entry.magnet }}" }
+                key = { cw -> "cw_${continueKeyOf(cw.entry)}" }
             ) { cw ->
+                val itemKey = continueKeyOf(cw.entry)
                 ContinueWatchingCard(
                     item = cw,
                     poster = posterFor(cw.entry),
                     isTv = isTv,
                     isLowRam = isLowRam,
+                    modifier = if (isTv && pendingFocusKey == itemKey) {
+                        Modifier.focusRequester(pendingFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                    onFocused = { onCardFocused(itemKey) },
                     onPlay = { onPlay(cw) },
                     onRemove = { onRemove(cw) }
                 )
@@ -911,6 +1046,8 @@ private fun ContinueWatchingCard(
     poster: String,
     isTv: Boolean,
     isLowRam: Boolean,
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {},
     onPlay: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -930,126 +1067,129 @@ private fun ContinueWatchingCard(
     val mutedColor = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant
     val cardW = if (isTv) 224.dp else 196.dp
 
-    Row(
-        modifier = Modifier
-            .width(cardW)
-            .focusGroup(),
-        verticalAlignment = Alignment.Top
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { cardFocused = it.hasFocus }
-                    .tvFocusable(
-                        focusedBorderColor = TvCinema.Accent,
-                        cornerRadius = 14.dp,
-                        borderWidth = 3.dp,
-                        liteMode = isLowRam
-                    )
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(cardBg)
-                    .tvClickable(onClick = onPlay)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isTv) 104.dp else 90.dp)
-                        .background(
-                            Brush.horizontalGradient(listOf(Color(0xFF1D2234), Color(0xFF28204D)))
-                        )
-                ) {
-                    if (req != null) {
-                        AsyncImage(
-                            model = req,
-                            contentDescription = item.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
+    Box(modifier = modifier.width(cardW)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { st ->
+                    val f = st.hasFocus
+                    if (cardFocused != f) cardFocused = f
+                    if (f) onFocused()
+                }
+                .onPreviewKeyEvent { ev ->
+                    if (!isTv || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val code = ev.nativeKeyEvent.keyCode
+                    if (code == android.view.KeyEvent.KEYCODE_MENU || code == android.view.KeyEvent.KEYCODE_DEL) {
+                        onRemove()
+                        true
                     } else {
-                        Box(Modifier.fillMaxSize(), Alignment.Center) {
-                            Text("🎬", fontSize = 26.sp)
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(listOf(Color.Transparent, Color(0xB30B0D14)))
-                            )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 8.dp, bottom = 8.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xD80B0D14))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "▶ ${item.progressPercent}%",
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(3.5.dp)
-                            .background(Color(0x55FFFFFF))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(item.progress.coerceIn(0.03f, 1f))
-                                .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
-                        )
+                        false
                     }
                 }
-                Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                .tvFocusable(
+                    focusedBorderColor = TvCinema.Accent,
+                    cornerRadius = 14.dp,
+                    borderWidth = 3.dp,
+                    liteMode = isLowRam
+                )
+                .clip(RoundedCornerShape(14.dp))
+                .background(cardBg)
+                .tvClickable(onClick = onPlay)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (isTv) 104.dp else 90.dp)
+                    .background(
+                        Brush.horizontalGradient(listOf(Color(0xFF1D2234), Color(0xFF28204D)))
+                    )
+            ) {
+                if (req != null) {
+                    AsyncImage(
+                        model = req,
+                        contentDescription = item.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize(), Alignment.Center) {
+                        Text("🎬", fontSize = 26.sp)
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xB30B0D14)))
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 8.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xD80B0D14))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = item.title,
-                        color = titleColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = "▶ ${item.progressPercent}%",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .background(Color(0x55FFFFFF))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(item.progress.coerceIn(0.03f, 1f))
+                            .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = item.title,
+                    color = titleColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = listOfNotNull(
+                    item.episodeLabel.takeIf { it.isNotBlank() },
+                    item.remainingLabel.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        color = mutedColor,
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val meta = listOfNotNull(
-                        item.episodeLabel.takeIf { it.isNotBlank() },
-                        item.remainingLabel.takeIf { it.isNotBlank() }
-                    ).joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        Text(
-                            text = meta,
-                            color = mutedColor,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
+        }
 
+        if (!isTv) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
                     .size(26.dp)
-                    .tvFocusable(
-                        focusedBorderColor = Color.White,
-                        cornerRadius = 13.dp,
-                        borderWidth = 2.dp,
-                        liteMode = isLowRam
-                    )
                     .clip(CircleShape)
                     .background(Color(0xBF0B0D14))
-                    .tvClickable(onClick = onRemove),
+                    .clickable(onClick = onRemove),
                 contentAlignment = Alignment.Center
             ) {
                 Text("✕", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)

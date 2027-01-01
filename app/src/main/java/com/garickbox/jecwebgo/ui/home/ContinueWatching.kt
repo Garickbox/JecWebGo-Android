@@ -16,6 +16,24 @@ internal data class ContinueWatchingItem(
 private const val MIN_CONTINUE_POSITION_MS = 30_000L
 private const val FINISHED_RATIO = 0.88
 private val EPISODE_NAME_RE = Regex("""(?i)(s\d{1,2}\s*e\d{1,3}|\b\d{1,2}x\d{1,3}\b|сери[яи]\s*\d+|\bep\.?\s*\d+\b)""")
+private val BTIH_RE = Regex("""(?i)xt=urn:btih:([a-z0-9]+)""")
+
+internal fun continueKeyOf(entry: PlayLogEntry): String {
+    val hash = entry.hash.trim().lowercase()
+    if (hash.isNotBlank()) return hash
+    val magnet = entry.magnet.trim()
+    BTIH_RE.find(magnet)?.groupValues?.getOrNull(1)?.lowercase()?.takeIf { it.isNotBlank() }?.let { return it }
+    return magnet.lowercase()
+}
+
+internal fun isPlayableContinueEntry(
+    entry: PlayLogEntry,
+    playableHashes: Set<String> = emptySet()
+): Boolean {
+    if (entry.magnet.trim().startsWith("magnet:", ignoreCase = true)) return true
+    val hash = entry.hash.trim().lowercase()
+    return hash.isNotBlank() && hash in playableHashes
+}
 
 internal fun formatRemainingLabel(minutes: Int): String {
     if (minutes <= 0) return ""
@@ -36,13 +54,15 @@ internal fun isLikelySeriesLog(entry: PlayLogEntry): Boolean =
 
 internal fun buildContinueWatching(
     entries: List<PlayLogEntry>,
-    limit: Int = 10
+    limit: Int = 10,
+    playableHashes: Set<String> = emptySet()
 ): List<ContinueWatchingItem> {
     if (entries.isEmpty() || limit <= 0) return emptyList()
 
     val bestByKey = LinkedHashMap<String, PlayLogEntry>()
     for (entry in entries) {
-        val key = entry.hash.trim().lowercase().ifBlank { entry.magnet.trim().lowercase() }
+        if (!isPlayableContinueEntry(entry, playableHashes)) continue
+        val key = continueKeyOf(entry)
         if (key.isBlank()) continue
         val prev = bestByKey[key]
         if (prev == null || entry.time >= prev.time) {

@@ -10,10 +10,10 @@ class ContinueWatchingTest {
     @Test
     fun `filters short and finished movies while keeping unfinished and finished series`() {
         val items = listOf(
-            PlayLogEntry(type = "phone", title = "Too Short", hash = "h1", time = 100, position = 10_000, duration = 600_000),
-            PlayLogEntry(type = "phone", title = "Finished Movie", hash = "h2", time = 200, position = 550_000, duration = 600_000),
-            PlayLogEntry(type = "phone", title = "Half Movie", hash = "h3", time = 300, position = 300_000, duration = 600_000),
-            PlayLogEntry(type = "phone", title = "Series Ep Done", hash = "h4", time = 400, position = 560_000, duration = 600_000, fileIndex = 2, fileName = "Show.S01E02.mkv")
+            PlayLogEntry(type = "phone", title = "Too Short", magnet = "magnet:?xt=urn:btih:h1", hash = "h1", time = 100, position = 10_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "Finished Movie", magnet = "magnet:?xt=urn:btih:h2", hash = "h2", time = 200, position = 550_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "Half Movie", magnet = "magnet:?xt=urn:btih:h3", hash = "h3", time = 300, position = 300_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "Series Ep Done", magnet = "magnet:?xt=urn:btih:h4", hash = "h4", time = 400, position = 560_000, duration = 600_000, fileIndex = 2, fileName = "Show.S01E02.mkv")
         )
 
         val out = buildContinueWatching(items)
@@ -26,10 +26,26 @@ class ContinueWatchingTest {
     }
 
     @Test
-    fun `deduplicates by hash keeping newest and sorts descending by time`() {
+    fun `filters entries without playable magnet unless hash is in catalog index`() {
         val items = listOf(
-            PlayLogEntry(type = "phone", title = "Old A", hash = "ABC", time = 10, position = 120_000, duration = 600_000),
-            PlayLogEntry(type = "phone", title = "New A", hash = "abc", time = 50, position = 240_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "No Magnet", hash = "orphan", time = 100, position = 120_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "Bad Scheme", magnet = "http://example.com/file.mkv", hash = "bad", time = 200, position = 120_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "Catalog Match", hash = "incat", time = 300, position = 120_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "Direct Magnet", magnet = "magnet:?xt=urn:btih:direct", time = 400, position = 120_000, duration = 600_000)
+        )
+
+        assertEquals(listOf("Direct Magnet"), buildContinueWatching(items).map { it.entry.title })
+        assertEquals(
+            listOf("Direct Magnet", "Catalog Match"),
+            buildContinueWatching(items, playableHashes = setOf("incat")).map { it.entry.title }
+        )
+    }
+
+    @Test
+    fun `deduplicates by normalized hash or btih keeping newest and sorts descending by time`() {
+        val items = listOf(
+            PlayLogEntry(type = "phone", title = "Old A", magnet = "magnet:?xt=urn:btih:ABC", hash = "ABC", time = 10, position = 120_000, duration = 600_000),
+            PlayLogEntry(type = "phone", title = "New A", magnet = "magnet:?xt=urn:btih:abc&dn=new", time = 50, position = 240_000, duration = 600_000),
             PlayLogEntry(type = "phone", title = "Item B", magnet = "magnet:?xt=urn:btih:zzz", time = 30, position = 180_000, duration = 600_000),
             PlayLogEntry(type = "phone", title = "Item C", magnet = "magnet:?xt=urn:btih:yyy", time = 70, position = 60_000, duration = 600_000)
         )
@@ -48,7 +64,7 @@ class ContinueWatchingTest {
         assertEquals("", formatRemainingLabel(0))
 
         val many = (1..15).map { idx ->
-            PlayLogEntry(type = "phone", title = "Movie $idx", hash = "h$idx", time = idx.toLong(), position = 120_000, duration = 600_000)
+            PlayLogEntry(type = "phone", title = "Movie $idx", magnet = "magnet:?xt=urn:btih:h$idx", hash = "h$idx", time = idx.toLong(), position = 120_000, duration = 600_000)
         }
         assertEquals(10, buildContinueWatching(many, limit = 10).size)
     }
