@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -146,8 +147,8 @@ fun HomeScreen(
     // No `selected` key: opening/closing details does not change the stores;
     // play-log/bookmark writes already bump userDataNonce or close the player.
     LaunchedEffect(isTv, pendingPlayer == null, tvRefreshNonce, userDataNonce) {
+        playLogs = runCatching { PlayLogStore.list(ctx).reversed() }.getOrDefault(emptyList())
         if (isTv) {
-            playLogs = runCatching { PlayLogStore.list(ctx).reversed() }.getOrDefault(emptyList())
             bookmarks = runCatching { BookmarkStore.list(ctx).reversed() }.getOrDefault(emptyList())
         }
     }
@@ -214,13 +215,14 @@ fun HomeScreen(
         PlayActions.playPhone(ctx, scope, chosen.magnet, chosen.title, chosen.poster, chosen.description)
     }
 
-    val continueGroups = remember(s.items, isTv, playLogs) {
-        if (!isTv) return@remember emptyList()
+    val continueItems = remember(playLogs) {
+        buildContinueWatching(playLogs, limit = 10)
+    }
+
+    val continueGroups = remember(s.items, continueItems) {
         val out = mutableListOf<GroupedTorrent>()
-        val seenKeys = HashSet<String>()
-        for (log in playLogs) {
-            val keyId = log.magnet.ifBlank { log.hash }
-            if (keyId.isBlank() || !seenKeys.add(keyId)) continue
+        for (cw in continueItems) {
+            val log = cw.entry
             val matched = s.items.firstOrNull { g ->
                 g.items.any { it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true)) }
             }
@@ -234,11 +236,11 @@ fun HomeScreen(
                 )
                 out.add(
                     GroupedTorrent(
-                        cleanTitle = TitleUtil.cleanTitle(log.title),
+                        cleanTitle = cw.title,
                         year = "",
                         poster = "",
                         rating = 0.0,
-                        genre = log.fileName.takeIf { it.isNotBlank() } ?: "Из истории",
+                        genre = cw.episodeLabel.ifBlank { "Из истории" },
                         description = "",
                         director = "",
                         actors = "",
@@ -249,6 +251,46 @@ fun HomeScreen(
             }
         }
         out
+    }
+
+    fun matchPosterForContinue(entry: PlayLogEntry): String {
+        val matched = s.items.firstOrNull { g ->
+            g.items.any { it.magnet == entry.magnet || (entry.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(entry.hash, true)) }
+        }
+        return matched?.poster.orEmpty()
+    }
+
+    fun playContinueItem(cw: ContinueWatchingItem) {
+        val log = cw.entry
+        val matched = s.items.firstOrNull { g ->
+            g.items.any { it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true)) }
+        }
+        val matchedItem = matched?.items?.firstOrNull {
+            it.magnet == log.magnet || (log.hash.isNotBlank() && MagnetUtil.hashOf(it.magnet).equals(log.hash, true))
+        }
+        val magnet = matchedItem?.magnet ?: log.magnet
+        if (magnet.isBlank()) {
+            ctx.toast("Нет ссылки для запуска")
+            return
+        }
+        PlayActions.playPhone(
+            ctx = ctx,
+            scope = scope,
+            magnet = magnet,
+            title = matchedItem?.title ?: log.title,
+            poster = matched?.poster.orEmpty(),
+            description = matched?.description.orEmpty()
+        )
+    }
+
+    fun removeContinueItem(cw: ContinueWatchingItem) {
+        val appCtx = ctx.applicationContext
+        val log = cw.entry
+        scope.launch {
+            PlayLogStore.removeMatch(appCtx, log.magnet, log.hash)
+            userDataNonce++
+            ctx.toast("Убрано из «Продолжить»")
+        }
     }
 
     val bookmarkGroups = remember(s.items, isTv, bookmarks) {
@@ -298,12 +340,9 @@ fun HomeScreen(
         }
     }
 
-    val cinemaShelves = remember(s.items, isTv, continueGroups, bookmarkGroups, whatsNewGroups) {
+    val cinemaShelves = remember(s.items, isTv, bookmarkGroups, whatsNewGroups) {
         if (!isTv || s.items.isEmpty()) return@remember emptyList()
         val shelves = mutableListOf<CinemaShelf>()
-        if (continueGroups.isNotEmpty()) {
-            shelves.add(CinemaShelf("continue", "Продолжить просмотр", continueGroups.take(24)))
-        }
         if (bookmarkGroups.isNotEmpty()) {
             shelves.add(CinemaShelf("bookmarks", "Избранное", bookmarkGroups.take(24)))
         }
@@ -593,6 +632,19 @@ fun HomeScreen(
                             )
                         }
 
+                        if (continueItems.isNotEmpty()) {
+                            item(key = "continue_row_tv") {
+                                ContinueWatchingRow(
+                                    items = continueItems,
+                                    isTv = true,
+                                    isLowRam = isLowRam,
+                                    posterFor = ::matchPosterForContinue,
+                                    onPlay = ::playContinueItem,
+                                    onRemove = ::removeContinueItem
+                                )
+                            }
+                        }
+
                         cinemaShelves.forEachIndexed { shelfIdx, shelf ->
                             item(key = "shelf_${shelf.id}") {
                                 Column(Modifier.fillMaxWidth().padding(top = if (shelfIdx == 0) 2.dp else 14.dp)) {
@@ -701,6 +753,18 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (continueItems.isNotEmpty()) {
+                                item(key = "continue_row_phone", span = { GridItemSpan(maxLineSpan) }) {
+                                    ContinueWatchingRow(
+                                        items = continueItems,
+                                        isTv = false,
+                                        isLowRam = isLowRam,
+                                        posterFor = ::matchPosterForContinue,
+                                        onPlay = ::playContinueItem,
+                                        onRemove = ::removeContinueItem
+                                    )
+                                }
+                            }
                             gridItemsIndexed(
                                 s.items,
                                 key = { idx, g -> "phone_${g.cleanTitle}|${g.year}|$idx" }
@@ -787,6 +851,210 @@ fun HomeScreen(
             onPlaySmart = { smartPlayGroup(g) },
             onSearch = { query -> onOpenSearch(query); selected = null }
         )
+    }
+}
+
+@Composable
+private fun ContinueWatchingRow(
+    items: List<ContinueWatchingItem>,
+    isTv: Boolean,
+    isLowRam: Boolean,
+    posterFor: (PlayLogEntry) -> String,
+    onPlay: (ContinueWatchingItem) -> Unit,
+    onRemove: (ContinueWatchingItem) -> Unit
+) {
+    val horizPad = if (isTv) 28.dp else 4.dp
+    Column(Modifier.fillMaxWidth().padding(top = if (isTv) 4.dp else 2.dp, bottom = if (isTv) 12.dp else 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = horizPad, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Продолжить просмотр",
+                color = if (isTv) TvCinema.Text else MaterialTheme.colorScheme.onBackground,
+                fontSize = if (isTv) 17.sp else 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "${items.size}",
+                color = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().focusGroup(),
+            contentPadding = PaddingValues(horizontal = horizPad, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            lazyItems(
+                items = items,
+                key = { cw -> "cw_${cw.entry.hash.ifBlank { cw.entry.magnet }}" }
+            ) { cw ->
+                ContinueWatchingCard(
+                    item = cw,
+                    poster = posterFor(cw.entry),
+                    isTv = isTv,
+                    isLowRam = isLowRam,
+                    onPlay = { onPlay(cw) },
+                    onRemove = { onRemove(cw) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingCard(
+    item: ContinueWatchingItem,
+    poster: String,
+    isTv: Boolean,
+    isLowRam: Boolean,
+    onPlay: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val url = remember(poster) { posterUrl(poster) }
+    val req = remember(url, isLowRam) {
+        if (url.isBlank()) null
+        else coil.request.ImageRequest.Builder(ctx)
+            .data(url)
+            .size(if (isLowRam) 160 else 240, if (isLowRam) 96 else 144)
+            .crossfade(false)
+            .build()
+    }
+    var cardFocused by remember { mutableStateOf(false) }
+    val cardBg = if (isTv) TvCinema.Surface else MaterialTheme.colorScheme.surfaceVariant
+    val titleColor = if (isTv) (if (cardFocused) Color.White else TvCinema.Text) else MaterialTheme.colorScheme.onSurface
+    val mutedColor = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant
+    val cardW = if (isTv) 224.dp else 196.dp
+
+    Row(
+        modifier = Modifier
+            .width(cardW)
+            .focusGroup(),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { cardFocused = it.hasFocus }
+                    .tvFocusable(
+                        focusedBorderColor = TvCinema.Accent,
+                        cornerRadius = 14.dp,
+                        borderWidth = 3.dp,
+                        liteMode = isLowRam
+                    )
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cardBg)
+                    .tvClickable(onClick = onPlay)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isTv) 104.dp else 90.dp)
+                        .background(
+                            Brush.horizontalGradient(listOf(Color(0xFF1D2234), Color(0xFF28204D)))
+                        )
+                ) {
+                    if (req != null) {
+                        AsyncImage(
+                            model = req,
+                            contentDescription = item.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize(), Alignment.Center) {
+                            Text("🎬", fontSize = 26.sp)
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(listOf(Color.Transparent, Color(0xB30B0D14)))
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 8.dp, bottom = 8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xD80B0D14))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "▶ ${item.progressPercent}%",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                            .background(Color(0x55FFFFFF))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(item.progress.coerceIn(0.03f, 1f))
+                                .background(Brush.horizontalGradient(listOf(TvCinema.Accent, TvCinema.AccentRose)))
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        color = titleColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = listOfNotNull(
+                        item.episodeLabel.takeIf { it.isNotBlank() },
+                        item.remainingLabel.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            color = mutedColor,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(26.dp)
+                    .tvFocusable(
+                        focusedBorderColor = Color.White,
+                        cornerRadius = 13.dp,
+                        borderWidth = 2.dp,
+                        liteMode = isLowRam
+                    )
+                    .clip(CircleShape)
+                    .background(Color(0xBF0B0D14))
+                    .tvClickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("✕", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
