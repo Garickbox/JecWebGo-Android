@@ -16,7 +16,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 data class SearchState(
     val query: String = "", val loading: Boolean = false,
-    val items: List<SearchItem> = emptyList(), val error: String? = null
+    val items: List<SearchItem> = emptyList(), val error: String? = null,
+    val hideZeroSeeds: Boolean = false,
+    val sort: SearchSort = SearchSort.SEEDS
 )
 class SearchViewModel(app: android.app.Application) : androidx.lifecycle.AndroidViewModel(app) {
     private val _state = MutableStateFlow(SearchState())
@@ -30,6 +32,10 @@ class SearchViewModel(app: android.app.Application) : androidx.lifecycle.Android
     }
 
     fun onQuery(q: String) { _state.update { it.copy(query = q) } }
+
+    fun setHideZeroSeeds(hide: Boolean) { _state.update { it.copy(hideZeroSeeds = hide) } }
+
+    fun setSort(sort: SearchSort) { _state.update { it.copy(sort = sort) } }
 
     fun search() {
         val q = _state.value.query.trim()

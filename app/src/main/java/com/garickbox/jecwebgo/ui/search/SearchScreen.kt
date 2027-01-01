@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -411,35 +412,149 @@ fun SearchScreen(
                             }
                         }
                     )
-                    else -> LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = if (isTv) 28.dp else 96.dp)
-                    ) {
-                        itemsIndexed(s.items, key = { idx, item -> "${item.magnet.hashCode()}_$idx" }) { _, it ->
-                            SearchCard(
-                                item = it,
-                                isTv = isTv,
-                                isLowRam = isLowRam,
-                                isWatched = isWatchedMagnet(it.magnet),
-                                onPlayPhone = onPlayPhone,
-                                onDownload = onDownload,
-                                onBookmark = onBookmark,
-                                isCasting = quickCastingMagnet == it.magnet,
-                                onCastTv = { item ->
-                                    quickCastingMagnet = item.magnet
-                                    ctx.toast("📺 Запуск на ТВ…")
-                                    scope.launch {
-                                        val res = TvCastHelper.tryQuickCastSavedTarget(ctx, item.magnet, item.title)
-                                        quickCastingMagnet = null
-                                        if (res != null && res.isSuccess) {
-                                            ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
-                                        } else {
-                                            castFor = item
+                    else -> {
+                        val visibleItems = remember(s.items, s.hideZeroSeeds, s.sort) {
+                            filterAndSortSearchItems(s.items, s.hideZeroSeeds, s.sort)
+                        }
+                        val hiddenCount = s.items.size - visibleItems.size
+                        Column(Modifier.fillMaxSize()) {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth().focusGroup().padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                item(key = "filter_hide_dead") {
+                                    val active = s.hideZeroSeeds
+                                    Box(
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .tvFocusable(
+                                                focusedBorderColor = if (active) TvCinema.Accent else Color.White,
+                                                cornerRadius = 17.dp,
+                                                borderWidth = 2.5.dp,
+                                                liteMode = isLowRam
+                                            )
+                                            .clip(RoundedCornerShape(17.dp))
+                                            .background(
+                                                when {
+                                                    active -> TvCinema.Accent
+                                                    isTv -> TvCinema.SurfaceRaised
+                                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                                }
+                                            )
+                                            .tvClickable { vm.setHideZeroSeeds(!active) }
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val label = if (active && hiddenCount > 0) "Скрыть 0 сидов (-$hiddenCount)" else "Скрыть 0 сидов"
+                                        Text(
+                                            text = label,
+                                            color = when {
+                                                active -> Color.White
+                                                isTv -> TvCinema.Text
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontSize = 12.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                items(SearchSort.values().toList(), key = { "sort_${it.name}" }) { opt ->
+                                    val selectedSort = s.sort == opt
+                                    Box(
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .tvFocusable(
+                                                focusedBorderColor = if (selectedSort) TvCinema.Accent else Color.White,
+                                                cornerRadius = 17.dp,
+                                                borderWidth = 2.5.dp,
+                                                liteMode = isLowRam
+                                            )
+                                            .clip(RoundedCornerShape(17.dp))
+                                            .background(
+                                                when {
+                                                    selectedSort && isTv -> Color.White
+                                                    selectedSort -> MaterialTheme.colorScheme.primaryContainer
+                                                    isTv -> TvCinema.Surface
+                                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                                }
+                                            )
+                                            .tvClickable { vm.setSort(opt) }
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = opt.label,
+                                            color = when {
+                                                selectedSort && isTv -> Color(0xFF0B0D14)
+                                                selectedSort -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                isTv -> TvCinema.Muted
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selectedSort) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            if (visibleItems.isEmpty()) {
+                                Box(Modifier.fillMaxWidth().padding(28.dp), Alignment.Center) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            "Все раздачи скрыты фильтром «0 сидов»",
+                                            color = if (isTv) TvCinema.Muted else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 13.sp
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .height(36.dp)
+                                                .tvFocusable(focusedBorderColor = TvCinema.Accent, cornerRadius = 10.dp, borderWidth = 2.5.dp, liteMode = isLowRam)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isTv) TvCinema.AccentSoft else MaterialTheme.colorScheme.secondaryContainer)
+                                                .tvClickable { vm.setHideZeroSeeds(false) }
+                                                .padding(horizontal = 14.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("Показать все", color = if (isTv) Color.White else MaterialTheme.colorScheme.onSecondaryContainer, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
-                                },
-                                onCastTvLongClick = { item -> castFor = item }
-                            )
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(bottom = if (isTv) 28.dp else 96.dp)
+                                ) {
+                                    itemsIndexed(visibleItems, key = { idx, item -> "${item.magnet.hashCode()}_$idx" }) { _, it ->
+                                        SearchCard(
+                                            item = it,
+                                            isTv = isTv,
+                                            isLowRam = isLowRam,
+                                            isWatched = isWatchedMagnet(it.magnet),
+                                            onPlayPhone = onPlayPhone,
+                                            onDownload = onDownload,
+                                            onBookmark = onBookmark,
+                                            isCasting = quickCastingMagnet == it.magnet,
+                                            onCastTv = { item ->
+                                                quickCastingMagnet = item.magnet
+                                                ctx.toast("📺 Запуск на ТВ…")
+                                                scope.launch {
+                                                    val res = TvCastHelper.tryQuickCastSavedTarget(ctx, item.magnet, item.title)
+                                                    quickCastingMagnet = null
+                                                    if (res != null && res.isSuccess) {
+                                                        ctx.toast(res.getOrElse { "▶ Запущено на ТВ" })
+                                                    } else {
+                                                        castFor = item
+                                                    }
+                                                }
+                                            },
+                                            onCastTvLongClick = { item -> castFor = item }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -565,8 +680,9 @@ fun SearchCard(
             containerColor = if (isWatched) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
         )
     }
+    val isDead = item.pir <= 0
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = if (isDead) 0.68f else 1f },
         shape = RoundedCornerShape(14.dp),
         border = if (isTv) BorderStroke(1.dp, if (isWatched) TvCinema.Accent else TvCinema.BorderSubtle) else null,
         colors = cardColors
@@ -606,7 +722,18 @@ fun SearchCard(
                             Text(item.relased, fontSize = 12.sp, color = TvCinema.Muted)
                         }
                         Text(item.sizeName, fontSize = 12.sp, color = TvCinema.Muted)
-                        Text("▲ ${item.pir}", fontSize = 12.sp, color = TvCinema.Mint, fontWeight = FontWeight.Bold)
+                        if (isDead) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(Color(0x339AA0B2))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("0 сидов", fontSize = 11.sp, color = TvCinema.Muted, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Text("▲ ${item.pir}", fontSize = 12.sp, color = TvCinema.Mint, fontWeight = FontWeight.Bold)
+                        }
                         if (isWatched) {
                             Box(
                                 Modifier
@@ -658,9 +785,20 @@ fun SearchCard(
                     if (item.videotype.isNotBlank()) Text(item.videotype.uppercase(), fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("📦 ${item.sizeName}", fontSize = 12.sp)
-                    Text("▲ ${item.pir}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    if (isDead) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text("0 сидов", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Text("▲ ${item.pir}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(
