@@ -319,6 +319,7 @@ private fun PlayerScreenImpl(
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var stopAtFileEnd by remember { mutableStateOf(false) }
     var sleepSheet by remember { mutableStateOf(false) }
+    var wakeLock by remember { mutableStateOf<PowerManager.WakeLock?>(null) }
     var uiLocked by remember { mutableStateOf(false) }
     var lockIconPulse by remember { mutableStateOf(false) }
     var restrictedSettingsDialog by remember { mutableStateOf(false) }
@@ -708,7 +709,6 @@ private fun PlayerScreenImpl(
     }
 
     val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
-    var wakeLock by remember { mutableStateOf<PowerManager.WakeLock?>(null) }
 
     fun startSleepTimer(minutes: Int, toEnd: Boolean) {
         wakeLock?.let { if (it.isHeld) it.release() }

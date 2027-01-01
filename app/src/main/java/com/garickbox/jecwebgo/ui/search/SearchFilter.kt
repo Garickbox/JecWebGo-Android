@@ -2,7 +2,7 @@ package com.garickbox.jecwebgo.ui.search
 
 import com.garickbox.jecwebgo.domain.model.SearchItem
 
-internal enum class SearchSort(val label: String) {
+enum class SearchSort(val label: String) {
     SEEDS("По сидам"),
     SIZE("По размеру"),
     YEAR("По году")
