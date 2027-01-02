@@ -8,7 +8,7 @@ enum class SearchSort(val label: String) {
     YEAR("По году")
 }
 
-private val SIZE_RE = Regex("""(\d+(?:[.,]\d+)?)\s*(tb|тб|gb|гб|mb|мб|kb|кб|b|б)\b""", RegexOption.IGNORE_CASE)
+private val SIZE_RE = Regex("""(\d+(?:[.,]\d+)?)\s*(tb|тб|gb|гб|mb|мб|kb|кб|b|б)(?![\p{L}\p{Nd}])""", RegexOption.IGNORE_CASE)
 private val YEAR_RE = Regex("""\b(19|20)\d{2}\b""")
 
 internal fun parseSizeNameBytes(sizeName: String): Long {

@@ -3,6 +3,9 @@ package com.garickbox.jecwebgo.ui.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -30,6 +33,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.garickbox.jecwebgo.data.store.SUB_PREF_OFF
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
@@ -149,5 +153,90 @@ internal fun applyVlcAspectRatio(mediaPlayer: MediaPlayer, vlcView: VLCVideoLayo
         mediaPlayer.aspectRatio = aspect
     } catch (e: Exception) {
         android.util.Log.e("JecWeb", "aspect fail: ${e.message}")
+    }
+}
+
+internal fun matchAudioTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
+    if (pref.isBlank() || tracks.isEmpty()) return null
+    tracks.firstOrNull { it.second.equals(pref, ignoreCase = true) }?.let { return it }
+    val pLower = pref.lowercase()
+    val tokens = pLower.split(Regex("[^\\p{L}\\p{Nd}]+")).filter { it.length >= 3 }
+    return tracks.firstOrNull { (_, name) ->
+        val nLower = name.lowercase()
+        nLower.contains(pLower) || pLower.contains(nLower) || tokens.any { tok -> nLower.contains(tok) }
+    }
+}
+
+internal fun matchSubtitleTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
+    if (pref.isBlank() || pref == SUB_PREF_OFF || tracks.isEmpty()) return null
+    matchAudioTrackByPref(tracks, pref)?.let { return it }
+    if (isRussianTrack(pref)) {
+        tracks.firstOrNull { (_, name) -> isRussianTrack(name) }?.let { return it }
+    }
+    return null
+}
+
+@Composable
+internal fun PlayerAudioFocusEffect(
+    context: Context,
+    mediaPlayer: MediaPlayer,
+    isPlayingProvider: () -> Boolean
+) {
+    DisposableEffect(Unit) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        var resumeOnGain = false
+        var duckSavedVol: Int? = null
+        val listener = AudioManager.OnAudioFocusChangeListener { change ->
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    runCatching { mediaPlayer.pause() }
+                    resumeOnGain = false
+                    android.util.Log.d("JecWeb", "AudioFocus LOSS -> pause (no resume)")
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    resumeOnGain = runCatching { mediaPlayer.isPlaying }.getOrDefault(isPlayingProvider())
+                    runCatching { mediaPlayer.pause() }
+                    android.util.Log.d("JecWeb", "AudioFocus LOSS_TRANSIENT -> pause, resume=$resumeOnGain")
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    duckSavedVol?.let { prev ->
+                        runCatching { mediaPlayer.volume = prev }
+                        duckSavedVol = null
+                        android.util.Log.d("JecWeb", "AudioFocus GAIN -> restore vol $prev")
+                    }
+                    if (resumeOnGain) {
+                        runCatching { mediaPlayer.play() }
+                        android.util.Log.d("JecWeb", "AudioFocus GAIN -> play")
+                    }
+                    resumeOnGain = false
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    if (duckSavedVol == null) {
+                        duckSavedVol = runCatching { mediaPlayer.volume }.getOrNull()
+                    }
+                    runCatching { mediaPlayer.volume = 30 }
+                    android.util.Log.d("JecWeb", "AudioFocus DUCK -> vol 30 (saved=$duckSavedVol)")
+                }
+            }
+        }
+        val req = if (Build.VERSION.SDK_INT >= 26) {
+            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
+            ).setOnAudioFocusChangeListener(listener).build()
+        } else null
+        if (Build.VERSION.SDK_INT >= 26) {
+            am.requestAudioFocus(req!!)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        }
+        android.util.Log.d("JecWeb", "AudioFocus requested")
+        onDispose {
+            if (Build.VERSION.SDK_INT >= 26) am.abandonAudioFocusRequest(req!!)
+            else @Suppress("DEPRECATION") am.abandonAudioFocus(listener)
+            android.util.Log.d("JecWeb", "AudioFocus abandoned")
+        }
     }
 }

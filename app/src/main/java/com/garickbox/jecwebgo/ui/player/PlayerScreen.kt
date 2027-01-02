@@ -3,46 +3,30 @@ package com.garickbox.jecwebgo.ui.player
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
-import android.view.KeyEvent as AndroidKeyEvent
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -58,9 +42,7 @@ import com.garickbox.jecwebgo.data.store.SettingsStore
 import com.garickbox.jecwebgo.data.store.clampPlaybackSpeed
 import com.garickbox.jecwebgo.domain.TorrentFile
 import com.garickbox.jecwebgo.domain.TorrentRepository
-import com.garickbox.jecwebgo.ui.common.TvCinema
 import com.garickbox.jecwebgo.ui.common.TvSupport
-import com.garickbox.jecwebgo.ui.common.tvFocusable
 import com.garickbox.jecwebgo.util.TitleUtil
 import com.garickbox.jecwebgo.util.toast
 import kotlinx.coroutines.CoroutineScope
@@ -125,26 +107,6 @@ fun PlayerScreen(
 }
 
 private val playerLogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-internal fun matchAudioTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
-    if (pref.isBlank() || tracks.isEmpty()) return null
-    tracks.firstOrNull { it.second.equals(pref, ignoreCase = true) }?.let { return it }
-    val pLower = pref.lowercase()
-    val tokens = pLower.split(Regex("[^\\p{L}\\p{Nd}]+")).filter { it.length >= 3 }
-    return tracks.firstOrNull { (_, name) ->
-        val nLower = name.lowercase()
-        nLower.contains(pLower) || pLower.contains(nLower) || tokens.any { tok -> nLower.contains(tok) }
-    }
-}
-
-internal fun matchSubtitleTrackByPref(tracks: List<Pair<Int, String>>, pref: String): Pair<Int, String>? {
-    if (pref.isBlank() || pref == SUB_PREF_OFF || tracks.isEmpty()) return null
-    matchAudioTrackByPref(tracks, pref)?.let { return it }
-    if (isRussianTrack(pref)) {
-        tracks.firstOrNull { (_, name) -> isRussianTrack(name) }?.let { return it }
-    }
-    return null
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -459,63 +421,11 @@ private fun PlayerScreenImpl(
         onDispose { try { context.unregisterReceiver(receiver) } catch (_: Exception) {} }
     }
 
-    DisposableEffect(Unit) {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        var resumeOnGain = false
-        var duckSavedVol: Int? = null
-        val listener = AudioManager.OnAudioFocusChangeListener { change ->
-            when (change) {
-                AudioManager.AUDIOFOCUS_LOSS -> {
-                    runCatching { mediaPlayer.pause() }
-                    resumeOnGain = false
-                    android.util.Log.d("JecWeb", "AudioFocus LOSS -> pause (no resume)")
-                }
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                    resumeOnGain = runCatching { mediaPlayer.isPlaying }.getOrDefault(isPlaying)
-                    runCatching { mediaPlayer.pause() }
-                    android.util.Log.d("JecWeb", "AudioFocus LOSS_TRANSIENT -> pause, resume=$resumeOnGain")
-                }
-                AudioManager.AUDIOFOCUS_GAIN -> {
-                    duckSavedVol?.let { prev ->
-                        runCatching { mediaPlayer.volume = prev }
-                        duckSavedVol = null
-                        android.util.Log.d("JecWeb", "AudioFocus GAIN -> restore vol $prev")
-                    }
-                    if (resumeOnGain) {
-                        runCatching { mediaPlayer.play() }
-                        android.util.Log.d("JecWeb", "AudioFocus GAIN -> play")
-                    }
-                    resumeOnGain = false
-                }
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                    if (duckSavedVol == null) {
-                        duckSavedVol = runCatching { mediaPlayer.volume }.getOrNull()
-                    }
-                    runCatching { mediaPlayer.volume = 30 }
-                    android.util.Log.d("JecWeb", "AudioFocus DUCK -> vol 30 (saved=$duckSavedVol)")
-                }
-            }
-        }
-        val req = if (Build.VERSION.SDK_INT >= 26) {
-            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
-            ).setOnAudioFocusChangeListener(listener).build()
-        } else null
-        if (Build.VERSION.SDK_INT >= 26) {
-            am.requestAudioFocus(req!!)
-        } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
-        }
-        android.util.Log.d("JecWeb", "AudioFocus requested")
-        onDispose {
-            if (Build.VERSION.SDK_INT >= 26) am.abandonAudioFocusRequest(req!!)
-            else @Suppress("DEPRECATION") am.abandonAudioFocus(listener)
-            android.util.Log.d("JecWeb", "AudioFocus abandoned")
-        }
-    }
+    PlayerAudioFocusEffect(
+        context = context,
+        mediaPlayer = mediaPlayer,
+        isPlayingProvider = { isPlaying }
+    )
 
     DisposableEffect(mediaPlayer, vlcView, useTextureView) {
         mediaPlayer.attachViews(vlcView, null, false, useTextureView)
@@ -1220,11 +1130,7 @@ private fun PlayerScreenImpl(
             seekStreakCount++
         }
         lastSeekMs = now
-        val stepSec = when {
-            seekStreakCount >= 8 -> 60
-            seekStreakCount >= 4 -> 30
-            else -> 10
-        }
+        val stepSec = remoteSeekStepSec(seekStreakCount)
         val deltaMs = dir * stepSec * 1000L
         val cur = (pendingRemoteSeekTarget ?: mediaPlayer.time).coerceAtLeast(0L)
         val maxDur = if (duration > 0L) (duration - 1500L).coerceAtLeast(0L) else Long.MAX_VALUE
@@ -1243,103 +1149,34 @@ private fun PlayerScreenImpl(
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown || isInPip || !firstFrameReady || uiLocked) {
-                    return@onPreviewKeyEvent false
-                }
-                val code = ev.nativeKeyEvent.keyCode
-                keyActivityNonce++
-                when (code) {
-                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                    AndroidKeyEvent.KEYCODE_SPACE -> {
-                        if (isPlaying) {
-                            mediaPlayer.pause()
-                            showRemoteOsd("⏸ Пауза")
-                        } else {
-                            mediaPlayer.play()
-                            showRemoteOsd("▶ Играет")
-                        }
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
-                        if (!isPlaying) mediaPlayer.play()
-                        showRemoteOsd("▶ Играет")
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                        if (isPlaying) mediaPlayer.pause()
-                        showRemoteOsd("⏸ Пауза")
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_STOP -> {
-                        exitPlayer()
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        seekByRemote(-1)
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        seekByRemote(1)
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_NEXT,
-                    AndroidKeyEvent.KEYCODE_CHANNEL_UP -> {
-                        nextSeries()
-                        showRemoteOsd("⏭ Следующая серия")
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS,
-                    AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                        prevSeries()
-                        showRemoteOsd("⏮ Предыдущая серия")
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_CAPTIONS -> {
+                handlePlayerKeyEvent(
+                    ev = ev,
+                    isInPip = isInPip,
+                    firstFrameReady = firstFrameReady,
+                    uiLocked = uiLocked,
+                    isPlaying = isPlaying,
+                    controlsVisible = controlsVisible,
+                    showNextUp = showNextUp,
+                    onActivity = { keyActivityNonce++ },
+                    onPause = { mediaPlayer.pause() },
+                    onPlay = { mediaPlayer.play() },
+                    onExit = { exitPlayer() },
+                    onSeek = ::seekByRemote,
+                    onNextSeries = ::nextSeries,
+                    onPrevSeries = ::prevSeries,
+                    onOpenSubSheet = {
                         audioSheet = false; seriesSheet = false; speedMenuSheet = false
                         aspectMenuSheet = false; sleepSheet = false
                         subSheet = true
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
+                    },
+                    onOpenAudioSheet = {
                         subSheet = false; seriesSheet = false; speedMenuSheet = false
                         aspectMenuSheet = false; sleepSheet = false
                         audioSheet = true
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_MENU,
-                    AndroidKeyEvent.KEYCODE_INFO -> {
-                        controlsVisible = !controlsVisible
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (!controlsVisible && !showNextUp) {
-                            seekByRemote(-1)
-                            true
-                        } else false
-                    }
-                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (!controlsVisible && !showNextUp) {
-                            seekByRemote(1)
-                            true
-                        } else false
-                    }
-                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-                    AndroidKeyEvent.KEYCODE_ENTER,
-                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                        if (!controlsVisible && !showNextUp) {
-                            controlsVisible = true
-                            true
-                        } else false
-                    }
-                    AndroidKeyEvent.KEYCODE_DPAD_UP,
-                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (!controlsVisible && !showNextUp) {
-                            controlsVisible = true
-                            true
-                        } else false
-                    }
-                    else -> false
-                }
+                    },
+                    onControlsVisibleChange = { controlsVisible = it },
+                    onShowOsd = ::showRemoteOsd
+                )
             }
     ) {
         AndroidView(factory = { vlcView }, modifier = Modifier.fillMaxSize())
@@ -1377,35 +1214,12 @@ private fun PlayerScreenImpl(
 
             GestureHintOverlay(visible = gestureVisible, hint = gestureHint)
 
-            AnimatedVisibility(
-                modifier = Modifier.fillMaxSize(),
+            BufferingChipOverlay(
                 visible = firstFrameReady && bufferingPct in 1..99,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(160))
-            ) {
-                val chipTop by animateDpAsState(
-                    targetValue = overscanPad + (if (controlsVisible) 66.dp else 18.dp),
-                    animationSpec = tween(220), label = "bufferChipTop"
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(
-                            top = chipTop,
-                            end = overscanPad + 22.dp
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(TvCinema.PanelGlass)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "⏳ Буферизация $bufferingPct%",
-                        color = TvCinema.Gold,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+                bufferingPct = bufferingPct,
+                controlsVisible = controlsVisible,
+                overscanPad = overscanPad
+            )
 
             AnimatedVisibility(
                 modifier = Modifier.fillMaxSize(),
@@ -1455,76 +1269,20 @@ private fun PlayerScreenImpl(
                 )
             }
 
-            AnimatedVisibility(
-                modifier = Modifier.fillMaxSize(),
-                visible = showNextUp && nextEpisode != null,
-                enter = fadeIn(tween(200)),
-                exit = fadeOut(tween(160))
-            ) {
-                val ep = nextEpisode ?: return@AnimatedVisibility
-                val remSec = ((duration - position) / 1000L).coerceAtLeast(1L)
-                val nextName = ep.path.substringAfterLast("/")
-                val nextUpBottom by animateDpAsState(
-                    targetValue = (if (controlsVisible) 144.dp else 24.dp) + overscanPad,
-                    animationSpec = tween(230), label = "nextUpBottom"
-                )
-                Card(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 18.dp + overscanPad,
-                            bottom = nextUpBottom
-                        )
-                        .widthIn(max = 370.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.5.dp, Color(0xFF7C5CFF)),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xE410131C), contentColor = Color.White)
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(
-                            "Следующая серия через ${remSec}с",
-                            color = Color(0xFFF6C453),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            nextName,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            Modifier.fillMaxWidth().focusGroup(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (currentIdx > 0) watchedEpisodes = watchedEpisodes + currentIdx
-                                    selectSeriesFile(ep)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .focusRequester(nextUpFocusRequester)
-                                    .tvFocusable(cornerRadius = 8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp)
-                            ) { Text("▶ Смотреть", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                            OutlinedButton(
-                                onClick = { dismissedNextForIdx = currentIdx },
-                                modifier = Modifier
-                                    .height(38.dp)
-                                    .tvFocusable(cornerRadius = 8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                contentPadding = PaddingValues(horizontal = 12.dp)
-                            ) { Text("Скрыть", fontSize = 12.sp) }
-                        }
-                    }
-                }
-            }
+            NextUpEpisodeCard(
+                visible = showNextUp,
+                nextEpisode = nextEpisode,
+                duration = duration,
+                position = position,
+                controlsVisible = controlsVisible,
+                overscanPad = overscanPad,
+                focusRequester = nextUpFocusRequester,
+                onWatchNow = { ep ->
+                    if (currentIdx > 0) watchedEpisodes = watchedEpisodes + currentIdx
+                    selectSeriesFile(ep)
+                },
+                onDismiss = { dismissedNextForIdx = currentIdx }
+            )
 
             if (uiLocked) {
                 PlayerLockedOverlay(
@@ -1557,141 +1315,64 @@ private fun PlayerScreenImpl(
         }
     }
 
-    if (restrictedSettingsDialog) {
-        RestrictedSettingsDialog(
-            context = context,
-            onDismiss = { restrictedSettingsDialog = false }
-        )
-    }
-
-    AnimatedVisibility(
-        visible = audioSheet,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150))
-    ) {
-        AudioTrackSheet(
-            audioTracks = audioTracks,
-            mediaPlayer = mediaPlayer,
-            onSelected = { trackName ->
-                userSelectedAudio = true
-                preferredAudioName = trackName
-                val appCtx = context.applicationContext
-                val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                playerLogScope.launch {
-                    PlayLogStore.updateAudioPref(appCtx, logMagnet, hash, trackName)
-                }
-            },
-            onAudioDelayChange = { ms ->
-                audioDelayPrefMs = ms
-                val appCtx = context.applicationContext
-                val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                playerLogScope.launch { PlayLogStore.updateDelays(appCtx, lm, hash, audioDelayMs = ms) }
-            },
-            onDismiss = { audioSheet = false }
-        )
-    }
-
-    AnimatedVisibility(
-        visible = subSheet,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150))
-    ) {
-        SubtitleTrackSheet(
-            subTracks = subTracks,
-            spuTextScale = spuTextScale,
-            mediaPlayer = mediaPlayer,
-            onSelected = { subName ->
-                userSelectedSubs = true
-                preferredSubName = subName
-                val appCtx = context.applicationContext
-                val logMagnet = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                playerLogScope.launch {
-                    PlayLogStore.updateSubPref(appCtx, logMagnet, hash, subName)
-                }
-            },
-            onScaleChange = { spuTextScale = it },
-            onScaleCommitted = {
-                // Снапшот перед reload: позиция/скорость/дорожки вернутся после перезагрузки
-                pendingRestorePos = position
-                pendingRestoreRate = playbackRate
-                pendingRestoreSpu = runCatching { mediaPlayer.spuTrack }.getOrDefault(-1)
-                pendingRestoreAudio = runCatching { mediaPlayer.audioTrack }.getOrDefault(-1)
-                pendingRestoreSubs = userSelectedSubs
-                pendingRestoreAudioSel = userSelectedAudio
-                reloadKey++
-            },
-            onSpuDelayChange = { ms ->
-                spuDelayPrefMs = ms
-                val appCtx = context.applicationContext
-                val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                playerLogScope.launch { PlayLogStore.updateDelays(appCtx, lm, hash, spuDelayMs = ms) }
-            },
-            onDismiss = { subSheet = false }
-        )
-    }
-
-    AnimatedVisibility(
-        visible = sleepSheet,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150))
-    ) {
-        SleepTimerSheet(
-            duration = duration,
-            position = position,
-            sleepTimerMinutes = sleepTimerMinutes,
-            stopAtFileEnd = stopAtFileEnd,
-            onStartSleepTimer = { mins, toEnd -> startSleepTimer(mins, toEnd) },
-            onDismiss = { sleepSheet = false }
-        )
-    }
-
-    AnimatedVisibility(
-        visible = speedMenuSheet,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150))
-    ) {
-        SpeedMenuSheet(
-            playbackRate = playbackRate,
-            mediaPlayer = mediaPlayer,
-            onRateSelected = { rate ->
-                val clamped = clampPlaybackSpeed(rate)
-                playbackRate = clamped
-                val appCtx = context.applicationContext
-                val lm = (PendingPlayer.data.value?.magnet ?: "").ifBlank { localKey }
-                playerLogScope.launch {
-                    PlayLogStore.updatePlaybackSpeed(appCtx, lm, hash, clamped)
-                }
-            },
-            onDismiss = { speedMenuSheet = false }
-        )
-    }
-
-    AnimatedVisibility(
-        visible = aspectMenuSheet,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150))
-    ) {
-        AspectMenuSheet(
-            aspectIndex = aspectIndex,
-            mediaPlayer = mediaPlayer,
-            vlcView = vlcView,
-            onAspectSelected = { aspectIndex = it },
-            onDismiss = { aspectMenuSheet = false }
-        )
-    }
-
-    AnimatedVisibility(
-        visible = seriesSheet,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150))
-    ) {
-        SeriesPickerSheet(
-            loadingSeries = loadingSeries,
-            seriesList = seriesList,
-            currentIdx = currentIdx,
-            watchedIndices = watchedEpisodes,
-            onSelectSeries = { f -> selectSeriesFile(f) },
-            onDismiss = { seriesSheet = false }
-        )
-    }
+    PlayerSheetHost(
+        context = context,
+        mediaPlayer = mediaPlayer,
+        vlcView = vlcView,
+        logScope = playerLogScope,
+        localKey = localKey,
+        hash = hash,
+        restrictedSettingsDialog = restrictedSettingsDialog,
+        audioSheet = audioSheet,
+        subSheet = subSheet,
+        sleepSheet = sleepSheet,
+        speedMenuSheet = speedMenuSheet,
+        aspectMenuSheet = aspectMenuSheet,
+        seriesSheet = seriesSheet,
+        audioTracks = audioTracks,
+        subTracks = subTracks,
+        spuTextScale = spuTextScale,
+        duration = duration,
+        position = position,
+        sleepTimerMinutes = sleepTimerMinutes,
+        stopAtFileEnd = stopAtFileEnd,
+        playbackRate = playbackRate,
+        aspectIndex = aspectIndex,
+        loadingSeries = loadingSeries,
+        seriesList = seriesList,
+        currentIdx = currentIdx,
+        watchedEpisodes = watchedEpisodes,
+        onDismissRestricted = { restrictedSettingsDialog = false },
+        onDismissAudio = { audioSheet = false },
+        onAudioSelected = { trackName ->
+            userSelectedAudio = true
+            preferredAudioName = trackName
+        },
+        onAudioDelayChange = { ms -> audioDelayPrefMs = ms },
+        onDismissSub = { subSheet = false },
+        onSubSelected = { subName ->
+            userSelectedSubs = true
+            preferredSubName = subName
+        },
+        onSubScaleChange = { spuTextScale = it },
+        onSubScaleCommitted = {
+            // Снапшот перед reload: позиция/скорость/дорожки вернутся после перезагрузки
+            pendingRestorePos = position
+            pendingRestoreRate = playbackRate
+            pendingRestoreSpu = runCatching { mediaPlayer.spuTrack }.getOrDefault(-1)
+            pendingRestoreAudio = runCatching { mediaPlayer.audioTrack }.getOrDefault(-1)
+            pendingRestoreSubs = userSelectedSubs
+            pendingRestoreAudioSel = userSelectedAudio
+            reloadKey++
+        },
+        onSpuDelayChange = { ms -> spuDelayPrefMs = ms },
+        onStartSleepTimer = { mins, toEnd -> startSleepTimer(mins, toEnd) },
+        onDismissSleep = { sleepSheet = false },
+        onRateSelected = { clamped -> playbackRate = clamped },
+        onDismissSpeed = { speedMenuSheet = false },
+        onAspectSelected = { aspectIndex = it },
+        onDismissAspect = { aspectMenuSheet = false },
+        onSelectSeries = { f -> selectSeriesFile(f) },
+        onDismissSeries = { seriesSheet = false }
+    )
 }

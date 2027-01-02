@@ -14,6 +14,10 @@ class SearchFilterTest {
         assertEquals((1024L * 1024 * 1024 * 1024), parseSizeNameBytes("1 ТБ"))
         assertEquals(512L * 1024L, parseSizeNameBytes("512 кб"))
         assertEquals(42L, parseSizeNameBytes("42 B"))
+        assertEquals((2.1 * 1024 * 1024 * 1024).toLong(), parseSizeNameBytes("размер: 2,1 ГБ)"))
+        assertEquals((750L * 1024 * 1024), parseSizeNameBytes("750 МБ, 1080p"))
+        assertEquals(0L, parseSizeNameBytes("10 ГБайт"))
+        assertEquals(0L, parseSizeNameBytes("200 батов"))
         assertEquals(0L, parseSizeNameBytes("неизвестно"))
         assertEquals(0L, parseSizeNameBytes(""))
     }

@@ -7,8 +7,11 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -769,6 +772,125 @@ internal fun BoxScope.SleepTimerBadges(
                 .background(TvCinema.PanelGlass)
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         )
+    }
+}
+
+@Composable
+internal fun BoxScope.BufferingChipOverlay(
+    visible: Boolean,
+    bufferingPct: Int,
+    controlsVisible: Boolean,
+    overscanPad: Dp
+) {
+    AnimatedVisibility(
+        modifier = Modifier.fillMaxSize(),
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(160))
+    ) {
+        val chipTop by animateDpAsState(
+            targetValue = overscanPad + (if (controlsVisible) 66.dp else 18.dp),
+            animationSpec = tween(220), label = "bufferChipTop"
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(
+                    top = chipTop,
+                    end = overscanPad + 22.dp
+                )
+                .clip(RoundedCornerShape(12.dp))
+                .background(TvCinema.PanelGlass)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = "⏳ Буферизация $bufferingPct%",
+                color = TvCinema.Gold,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.NextUpEpisodeCard(
+    visible: Boolean,
+    nextEpisode: TorrentFile?,
+    duration: Long,
+    position: Long,
+    controlsVisible: Boolean,
+    overscanPad: Dp,
+    focusRequester: FocusRequester,
+    onWatchNow: (TorrentFile) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        modifier = Modifier.fillMaxSize(),
+        visible = visible && nextEpisode != null,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(160))
+    ) {
+        val ep = nextEpisode ?: return@AnimatedVisibility
+        val remSec = ((duration - position) / 1000L).coerceAtLeast(1L)
+        val nextName = ep.path.substringAfterLast("/")
+        val nextUpBottom by animateDpAsState(
+            targetValue = (if (controlsVisible) 144.dp else 24.dp) + overscanPad,
+            animationSpec = tween(230), label = "nextUpBottom"
+        )
+        Card(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = 18.dp + overscanPad,
+                    bottom = nextUpBottom
+                )
+                .widthIn(max = 370.dp),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.5.dp, Color(0xFF7C5CFF)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xE410131C), contentColor = Color.White)
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Text(
+                    "Следующая серия через ${remSec}с",
+                    color = Color(0xFFF6C453),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    nextName,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onWatchNow(ep) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .focusRequester(focusRequester)
+                            .tvFocusable(cornerRadius = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)
+                    ) { Text("▶ Смотреть", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .height(38.dp)
+                            .tvFocusable(cornerRadius = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp)
+                    ) { Text("Скрыть", fontSize = 12.sp) }
+                }
+            }
+        }
     }
 }
 
